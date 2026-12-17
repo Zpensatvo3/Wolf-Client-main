@@ -35,7 +35,14 @@ struct Timeline {
  winrt::clock::duration EndTime()const{return winrt::clock::duration{3000000000LL};}
  winrt::clock::point LastUpdatedTime()const{return winrt::clock::point{winrt::clock::duration{10000000LL}};}
 };
+struct Rate {
+ double value;
+ explicit operator bool()const{return value!=0;}
+ double Value()const{return value;}
+};
 struct Playback {
+ static inline double rate=0;
+ Rate PlaybackRate()const{return {rate};}
  auto PlaybackStatus()const {return clock_fixture::playing ? GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing : GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused;}
 };
 struct Session {
@@ -63,6 +70,12 @@ int main(){
   auto snapshot=local;snapshot.extrapolate(clock_fixture::now());assert(std::abs(snapshot.position-expected)<1e-8);
   snapshot=local;snapshot.extrapolate(clock_fixture::now()+std::chrono::milliseconds(500));assert(std::abs(snapshot.position-expected-.5)<1e-8);
  }
+ Playback::rate=1.5;
+ clock_fixture::age_ms=0;clock_fixture::delay_ms=2000;
+ Cache fast_cache;modules::spotify::now_playing fast;
+ assert(poll(fast,fast_cache,{},""));
+ assert(std::abs(fast.position-103.)<1e-8);
+ Playback::rate=0;
  clock_fixture::age_ms=0;clock_fixture::delay_ms=2000;clock_fixture::playing=false;clock_fixture::position=40;
  Cache cache;modules::spotify::now_playing local;assert(poll(local,cache,{},""));
  local.extrapolate(clock_fixture::now()+std::chrono::seconds(3));assert(local.position==40);

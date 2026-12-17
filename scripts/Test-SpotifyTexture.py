@@ -7,13 +7,14 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 source = (ROOT / "src/modules/visual/spotify_hud.cpp").read_text(encoding="utf-8")
 start = source.index("    GLuint artwork_texture =")
-end = source.index("\n\tconstexpr ImU32", start)
+end = source.index("    ImU32 to_u32(", start)
 resources = source[start:end]
 start = source.index("\t\t\tauto& texture = artwork_texture;")
 end = source.index("\n\t\t\tif (texture)\n", start)
 upload = source[start:end]
 fixture = r'''
 #include "src/modules/visual/spotify_source.hpp"
+#include "src/modules/visual/spotify_palette.hpp"
 #include <cassert>
 #include <set>
 #include <iostream>

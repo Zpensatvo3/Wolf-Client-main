@@ -48,10 +48,13 @@ void OutputDebugStringA(const char*){}
 void glDeleteTextures(int,GLuint*){}
 GLuint icon_textures[2]{};struct attempts {void fill(bool){}} icon_texture_attempted;
 namespace services::game::menu_input {void shutdown(){}}
+struct Blur {int resets=0; void reset(){assert(current_context==new_context); ++resets;}} backdrop_blur;
+namespace services::game::render_frame_cache {int resets=0; void reset(){++resets;}}
 namespace modules {
  module::module(const char* n,const char* c,const char* id):id_storage(id?id:n),name(n),category(c){}
  void module::run(::cache&){}
  void module::render_options(){}
+ void module::key_bind_selector(float){}
  void module::on_enable(::cache&){}
  void module::on_disable(::cache&){}
  struct test_module:module {void on_render_shutdown()override{assert(current_context==handle(20));++modules_stopped;}};
@@ -100,6 +103,7 @@ int main(){
  assert(gl_stops==1 && win_stops==1 && contexts_deleted==1 && !renderer_initialized && !window && modules_stopped==1);
  assert(current_context==handle(20));
  assert(uninit(handle(2)));assert(gl_stops==1 && contexts_deleted==1);
+ assert(backdrop_blur.resets==1 && services::game::render_frame_cache::resets==1);
  // Partial setup owns only the GL backend, not Win32.
  imGuiContext=&context;new_context=handle(40);opengl_backend_ready=true;
  assert(uninit(handle(2)));assert(gl_stops==2 && win_stops==1);
