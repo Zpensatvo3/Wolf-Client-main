@@ -2,6 +2,7 @@
 #include "module_loop.hpp"
 #include "../cache/cache.hpp"
 #include "../configs/configs.hpp"
+#include "../configs/cloud.hpp"
 #include "../configs/keybind_profile.hpp"
 #include "../friends/friends.hpp"
 #include "../gui/gui.hpp"
@@ -48,7 +49,10 @@ namespace
         ~runtime_services()
         {
             gui::should_unload.store(true, std::memory_order_release);
-            if (configs_started) configs::shutdown();
+            if (configs_started) {
+                configs::cloud::stop();
+                configs::shutdown();
+            }
             loader_ui::closing();
             gui::draw = false;
             if (renderer_started) gui::shutdown();
@@ -110,6 +114,7 @@ void app::run()
 
         services.configs_started = true;
         configs::initialize();
+        if (configs::get_snapshot().success) configs::cloud::start();
 
         module_loop loop;
         while (!emergency_exit_pressed() && !gui::should_unload)

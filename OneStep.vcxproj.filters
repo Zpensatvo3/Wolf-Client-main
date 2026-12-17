@@ -591,6 +591,12 @@
     <ClCompile Include="src\modules\module_catalog.cpp">
       <Filter>Source Files\src\modules</Filter>
     </ClCompile>
+    <ClInclude Include="src\configs\cloud.hpp">
+      <Filter>Header Files\src\configs</Filter>
+    </ClInclude>
+    <ClCompile Include="src\configs\cloud.cpp">
+      <Filter>Source Files\src\configs</Filter>
+    </ClCompile>
     <ClCompile Include="src\configs\configs.cpp">
       <Filter>Source Files\src\configs</Filter>
     </ClCompile>

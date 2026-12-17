@@ -268,6 +268,8 @@
     <ClCompile Include="src\modules\core\public_config.cpp" />
     <ClCompile Include="src\modules\modules.cpp" />
     <ClCompile Include="src\modules\module_catalog.cpp" />
+    <ClCompile Include="src\configs\cloud.cpp" />
+    <ClInclude Include="src\configs\cloud.hpp" />
     <ClCompile Include="src\configs\configs.cpp" />
     <ClCompile Include="src\utils\utils.cpp" />
     <ClCompile Include="src\utils\version_manager.cpp" />

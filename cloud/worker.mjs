@@ -1,0 +1,86 @@
+const encoder = new TextEncoder();
+const reply = (data, status = 200) => Response.json(data, {
+  status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }
+});
+const problem = status => reply({error: status}, status);
+const bytes = s => encoder.encode(s).length;
+const text = (s, n) => typeof s === "string" && bytes(s) <= n && !s.includes("\0");
+
+function valid(data) {
+  if (!Array.isArray(data?.friends) || !Array.isArray(data.configs) ||
+      Object.keys(data).length !== 2 || data.friends.length > 8192 ||
+      data.configs.length > 512 || !data.friends.every(s => text(s, 128) && s.trim())) return false;
+  const ids = new Set();
+  for (const c of data.configs) {
+    if (!Number.isInteger(c?.id) || c.id < 1 || c.id > 2147483647 || ids.has(c.id) ||
+        !text(c.name,128) || !c.name.trim() || !text(c.description,4096) ||
+        !text(c.author_name,128) || !text(c.created_at,64) || !text(c.updated_at,64) ||
+        !Number.isInteger(c.module_count) || c.module_count < 0 || c.module_count > 128 ||
+        !text(c.payload,98304) || Object.keys(c).length !== 8) return false;
+    ids.add(c.id);
+    const list = JSON.parse(c.payload)?.modules;
+    if (!Array.isArray(list) || list.length > 128 ||
+        !list.every(m => m && typeof m.id === "string" && (!("keybind" in m) || m.keybind === 0))) return false;
+  }
+  return true;
+}
+
+async function handle(req, env) {
+  const path = new URL(req.url).pathname;
+  const method = req.method;
+  const ip = req.headers.get("CF-Connecting-IP") || "local";
+  if (!(await env.LIMIT.limit({key:ip})).success) return problem(429);
+  const shared = /^\/v1\/shared\/([a-f0-9]{32})$/.exec(path);
+  if (shared && method === "GET") {
+    const row = await env.DB.prepare(
+      "SELECT j.value AS item FROM shares s JOIN profiles p ON p.owner=s.owner, json_each(p.body,'$.configs') j WHERE s.code=? AND json_extract(j.value,'$.id')=s.config_id"
+    ).bind(shared[1]).first();
+    if (!row) return problem(404);
+    const {name,description,payload,module_count} = JSON.parse(row.item);
+    return reply({name,description,payload,module_count});
+  }
+  const match = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.get("Authorization") || "");
+  if (!match) return problem(401);
+  // The client derives a separate capability from its recovery seed.
+  const owner = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(match[1]))),
+    b => b.toString(16).padStart(2,"0")).join("");
+  const query = (sql,...args) => env.DB.prepare(sql).bind(owner,...args).first();
+  if (path === "/v1/profile" && method === "GET") {
+    const row = await query("SELECT revision,body FROM profiles WHERE owner=?");
+    return row ? reply(row) : problem(404);
+  }
+  const share = /^\/v1\/share\/([1-9]\d{0,9})$/.exec(path);
+  if (share && method === "DELETE") {
+    await query("DELETE FROM shares WHERE owner=? AND config_id=? RETURNING config_id",Number(share[1]));
+    return reply({ok:true});
+  }
+  const tag = req.headers.get("If-Match");
+  if (!/^"(0|[1-9]\d{0,8})"$/.test(tag)) return problem(428);
+  const rev = Number(tag.slice(1,-1));
+  if (share && method === "POST") {
+    const id = Number(share[1]);
+    const result = await env.DB.prepare(
+      "INSERT INTO shares(owner,config_id,code) SELECT owner,?,? FROM profiles WHERE owner=? AND revision=? AND EXISTS (SELECT 1 FROM json_each(body,'$.configs') WHERE json_extract(value,'$.id')=?) ON CONFLICT(owner,config_id) DO UPDATE SET code=excluded.code RETURNING code"
+    ).bind(id,crypto.randomUUID().replaceAll("-",""),owner,rev,id).first();
+    return result ? reply(result) : problem(409);
+  }
+  if (path !== "/v1/profile" || method !== "PUT") return problem(404);
+  if (!req.headers.has("Content-Length") || Number(req.headers.get("Content-Length")) > 524288)
+    return problem(413);
+  if (req.headers.get("Content-Type") !== "application/json") return problem(415);
+  const body = await req.text();
+  try { if (!valid(JSON.parse(body))) return problem(422); }
+  catch { return problem(422); }
+  if (!rev && !(await env.CREATE.limit({key:ip})).success) return problem(429);
+  const result = rev
+    ? await env.DB.prepare("UPDATE profiles SET body=?,revision=revision+1,updated=unixepoch() WHERE owner=? AND revision=? RETURNING revision").bind(body,owner,rev).first()
+    : await query("INSERT INTO profiles(owner,body) VALUES(?,?) ON CONFLICT DO NOTHING RETURNING revision",body);
+  return result ? reply(result) : problem(409);
+}
+
+export default {
+  async fetch(request,env) {
+    try { return await handle(request,env); }
+    catch { console.error(JSON.stringify({event:"sync_failed"})); return problem(503); }
+  }
+};

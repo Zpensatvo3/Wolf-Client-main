@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "config_page.hpp"
+#include "../configs/cloud.hpp"
 #include "config_page_model.hpp"
 #include "workspace_style.hpp"
 #include "../gui/gui.hpp"
@@ -249,7 +250,7 @@ namespace gui::config_page
                         wrapped(deleting ? "Delete profile?" : "Update profile?", ws::text_primary);
                     }
                     wrapped(state.confirm_name.c_str(), deleting ? ws::danger_col : accent());
-                    wrapped(deleting ? "This permanently removes the saved local profile from disk."
+                    wrapped(deleting ? "Removes the profile and its public link on sync."
                         : "Overwrite this profile with your current active module settings?", ws::text_secondary);
                     ImGui::Dummy(ImVec2(0.f, 6.f));
 
@@ -342,7 +343,7 @@ namespace gui::config_page
 
                 ImGui::Dummy({0.f, 6.f});
                 label(ImGui::GetCursorScreenPos(), has_player
-                    ? "Stored locally with your active module values."
+                    ? "Private by default. Synced when online."
                     : "Join a world to save or update a profile.",
                     11.5f, has_player ? ws::text_muted : ws::danger_col, false, inner_w);
                 ImGui::Dummy({0.f, 22.f});
@@ -381,7 +382,7 @@ namespace gui::config_page
                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
             {
                 const ImVec2 top = ImGui::GetCursorScreenPos();
-                const char* collections[] = { "Local Profiles", "Favourites" };
+                const char* collections[] = { "My Profiles", "Favourites" };
                 const float tab_w = std::min(132.f, (inner_w - 40.f) * 0.5f);
 
                 // Segmented tab pill backing
@@ -513,7 +514,7 @@ namespace gui::config_page
                         wrapped(library.busy ? "Reading profiles..."
                             : state.search[0] ? "No profiles match your filter."
                             : state.tab == model::collection::favourites ? "No favourites pinned yet."
-                            : "No local profiles yet. Create one on the right.", ws::text_muted);
+                            : "No profiles yet. Create one on the right.", ws::text_muted);
                     }
                 }
                 ImGui::EndChild();
@@ -572,7 +573,7 @@ namespace gui::config_page
             state.pending = operation::none;
         }
 
-        if (!embedded) gui::page_header("Configs", "Save and restore your local setups");
+        if (!embedded) gui::page_header("Configs", "Private cloud profiles with offline access");
 
         typography::scoped_font workspace_font(font(), 14.f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f, 8.f));
@@ -586,6 +587,59 @@ namespace gui::config_page
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.f, 1.f, 1.f, .08f));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.f, 0.f, 0.f, 0.f));
 
+        namespace cloud = configs::cloud;
+        using task = cloud::action;
+        const auto sync = cloud::snapshot();
+        static int generation = 0;
+        if (generation != sync.generation) {
+            generation = sync.generation;
+            clear_editor();
+            state.selected = state.deleting = state.saving = 0;
+            state.favourites.clear();
+        }
+        if (ImGui::Button("Cloud")) ImGui::OpenPopup("Cloud account");
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", sync.busy ? "Syncing..." : sync.status.c_str());
+        if (ImGui::BeginPopup("Cloud account")) {
+            static char code[65]{};
+            ImGui::TextUnformatted("Private by default  /  auto-sync every 30s");
+            ImGui::TextDisabled("%s",sync.busy ? "Syncing..." : sync.status.c_str());
+            ImGui::BeginDisabled(sync.busy);
+            if (ImGui::Button("Sync now")) cloud::request(task::sync);
+            ImGui::SameLine();
+            if (ImGui::Button("Copy recovery code")) {
+                const auto secret = cloud::recovery_code();
+                if (!secret.empty()) ImGui::SetClipboardText(secret.c_str());
+            }
+            ImGui::TextDisabled("Keep this private. Anyone with it can edit your account.");
+            if (sync.conflict) {
+                if (ImGui::Button("Overwrite cloud with local")) cloud::request(task::keep_local);
+                if (ImGui::Button("Replace local with cloud")) cloud::request(task::use_cloud);
+            }
+            ImGui::Separator();
+            if (state.editing) {
+                ImGui::Text("Saved profile: %s",state.name);
+                ImGui::TextDisabled("Shares its saved name, description and settings.");
+                if (ImGui::Button("Make public by code")) cloud::request(task::share,{},state.editing);
+                ImGui::SameLine();
+                if (ImGui::Button("Revoke")) cloud::request(task::revoke,{},state.editing);
+            } else ImGui::TextDisabled("Select a profile first to share it.");
+            if (!sync.share_code.empty() && ImGui::Button("Copy public share code"))
+                ImGui::SetClipboardText(sync.share_code.c_str());
+            ImGui::SetNextItemWidth(-1.f);
+            ImGui::InputTextWithHint("##code","Paste share or recovery code",code,sizeof code,ImGuiInputTextFlags_Password);
+            if (ImGui::Button("Import shared copy")) {
+                cloud::request(task::import_code,code);
+                std::fill_n(code,sizeof code,0);
+            }
+            ImGui::TextDisabled("Save your current recovery code before switching.");
+            if (ImGui::Button("Restore account and replace local profiles + friends")) {
+                cloud::request(task::restore,code);
+                std::fill_n(code,sizeof code,0);
+            }
+            ImGui::EndDisabled();
+            ImGui::EndPopup();
+        }
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         if (avail.x >= 640.f)

@@ -1,4 +1,5 @@
 #include "configs.hpp"
+#include "cloud.hpp"
 #include "local_profile_store.hpp"
 #include "../modules/core/config_json.hpp"
 #include <algorithm>
@@ -119,6 +120,7 @@ namespace
 
     template<class Work> void operation(Work work)
     {
+        std::lock_guard guard(configs::cloud::changes);
         std::lock_guard lock(state_mutex);
         if (!running) return;
         try { work(); state.success = true; }
