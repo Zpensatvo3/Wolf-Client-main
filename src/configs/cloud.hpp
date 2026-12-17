@@ -4,10 +4,10 @@
 #include <string>
 
 namespace configs::cloud {
-    enum class action { sync, restore, share, revoke, import_code };
+    enum class action { sync, create, sign_out, restore, share, revoke, import_code };
     struct view {
         std::string status, share_code;
-        bool busy = false;
+        bool busy = false, signed_in = false, needs_backup = false;
         int generation = 0;
     };
     void start();

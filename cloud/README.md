@@ -1,24 +1,24 @@
 # OneStep Sync
 
 Saved configs, friends and shortcuts live only in OneStep Cloud. The client fetches them into memory
-on launch, then checks for updates every 30 seconds. Save, delete and import
-require server confirmation. Only account credentials and UI preferences are stored locally.
+after sign-in, then checks for updates every 30 seconds. Save, delete and import
+require server confirmation. Credentials and UI preferences are session-only.
 Keybind edits retry in memory during the session. Profiles shared by code
 never include the private friends list or assigned shortcuts.
 Do not run older clients against this account: they can recreate disk copies.
 
 - Copy recovery code once and store it privately. This 64-character code gives
   full read/write access, is reusable, and is not a public sharing code. Clear
-  the clipboard after saving it. Losing both this code and the DPAPI file means
+  the clipboard after saving it. Losing this code after closing the session means
   losing access. Recovery does not revoke other devices. No password reset.
-- The application keeps the seed and sync baseline in sync.dpapi, protected by
-  the current Windows user. It sends SHA256("OneStep:access:v1:" + seed) over
+- Open Configs > Sign in at every launch. The seed stays in memory.
+  OneStep sends SHA256("OneStep:access:v1:" + seed) over
   HTTPS. The Worker uses a hash of that bearer capability as the D1 row key.
   Data is not end-to-end encrypted. Do not log credentials or commit profile data.
-- Restore switches the active account and replaces friends and shortcuts.
+- Cloud > Account > Sign out clears friends, profiles and shortcuts from the session.
   Keep the old recovery code before switching. Stale config writes are rejected.
   Use one instance per Windows profile.
-- Select a saved profile, then Cloud > Make public by code. Anyone with the
+- Edit a saved profile, then Cloud > Sharing > Create public code. Anyone with the
   32-character code can read the saved name, description and module settings.
   Review settings for private strings. Revoke blocks future reads, not past copies.
   Editing or deleting the profile invalidates its link on successful sync.

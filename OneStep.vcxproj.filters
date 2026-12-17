@@ -1658,9 +1658,6 @@
     <ClInclude Include="src\platform\input\key_codes.hpp">
       <Filter>Header Files\src\platform\input</Filter>
     </ClInclude>
-        <ClInclude Include="src\configs\local_profile_store.hpp">
-      <Filter>Header Files</Filter>
-    </ClInclude>
 <ClInclude Include="src\configs\keybind_profile.hpp">
       <Filter>Header Files\src\configs</Filter>
     </ClInclude>

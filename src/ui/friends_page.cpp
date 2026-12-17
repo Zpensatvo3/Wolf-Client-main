@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "friends_page.hpp"
+#include "../configs/cloud.hpp"
 #include "workspace_style.hpp"
 #include "../friends/friends.hpp"
 #include "../gui/gui.hpp"
@@ -346,6 +347,11 @@ namespace gui::friends_page
         typography::scoped_font workspace_font(font(), 14.f);
         if (!embedded) gui::page_header("Friends", "Manage your session friends");
 
+        if (!configs::cloud::snapshot().signed_in) {
+            state = {};
+            ImGui::TextDisabled("Sign in under Configs to manage your friends.");
+            return;
+        }
         ImGui::PushID("friends_workspace");
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f, 8.f));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 7.f);

@@ -66,6 +66,8 @@ namespace
     {
         std::lock_guard lock(state_mutex);
         state.entries.clear();
+        pending_payload.clear();
+        pending_name.clear();
         for (const auto& entry : entries) state.entries.push_back(entry.info);
         library = std::move(entries);
     }

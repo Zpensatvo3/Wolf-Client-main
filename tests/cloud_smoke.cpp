@@ -1,5 +1,6 @@
 // Explicit opt-in: synthetic data, separate Windows profile directory, live Worker.
 #include "../src/configs/cloud.cpp"
+#include <filesystem>
 #include <cassert>
 #include <iostream>
 namespace friends {
@@ -17,8 +18,7 @@ int main(int argc,char** argv) {
     if(argc!=3 || std::string(argv[1])!="--live") return 2;
     auto root=std::filesystem::absolute(argv[2]);
     if(!std::filesystem::create_directory(root) ||
-       !SetEnvironmentVariableW(L"LOCALAPPDATA",root.c_str()) ||
-       identity_file().parent_path()!=root/L"onestep") return 3;
+       !SetEnvironmentVariableW(L"LOCALAPPDATA",root.c_str()) ) return 3;
     configs::initialize();
     try {
         auto wait=[] {
@@ -26,10 +26,14 @@ int main(int argc,char** argv) {
             assert(!snapshot().busy);
         };
         auto no_disk=[&] {
-            for(const auto& file:std::filesystem::directory_iterator(root/L"onestep"))
-                assert(file.path()==identity_file() || file.path()==identity_file().wstring()+L".before-restore");
+            assert(std::filesystem::is_empty(root));
         };
         start(); wait();
+        assert(!snapshot().signed_in);
+        request(action::restore,"bad"); wait();
+        assert(!snapshot().signed_in && recovery_code().empty());
+        request(action::create); wait();
+        assert(snapshot().signed_in);
         auto a=load_account();
         assert(a.rev==1);
         configs::publish(0,"Smoke","Test","Example",R"({"modules":[]})",0);
@@ -47,17 +51,17 @@ int main(int argc,char** argv) {
         no_disk();
         assert(enqueue([]{commit_friends("[\"Example\"]");})); wait();
         const std::string custom=R"({"menu_key":46,"modules":[{"id":"watermark","keybind":65}]})";
+        assert(enqueue([&]{configs::keybind_profile::keys=custom; save_keys();})); wait();
         stop();
-        configs::keybind_profile::keys=custom;
-        save_keys();
         configs::keybind_profile::keys=empty_keys;
         friends::names.clear();
         configs::shutdown();
         configs::initialize();
         assert(configs::get_snapshot().entries.empty());
         start(); wait();
-        assert(configs::get_snapshot().entries.size()==2);
+        assert(!snapshot().signed_in && recovery_code().empty());
         request(action::restore,a.seed); wait();
+        assert(configs::get_snapshot().entries.size()==2);
         no_disk();
         assert(friends::names=="[\"Example\"]");
         assert(configs::keybind_profile::keys==custom);
@@ -68,6 +72,8 @@ int main(int argc,char** argv) {
         configs::remove(1); wait();
         configs::remove(2); wait();
         assert(configs::get_snapshot().entries.empty());
+        request(action::sign_out); wait();
+        assert(!snapshot().signed_in && recovery_code().empty() && friends::names=="[]");
         stop(); no_disk();
         std::cout<<"PASS: create, stale write, share, import, revoke, restart, recovery, friends sync and delete without disk configs\n";
     } catch(const std::exception& e) { stop(); std::cerr<<e.what()<<'\n'; return 1; }

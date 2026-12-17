@@ -4,11 +4,12 @@
 #include "cloud.hpp"
 #include "configs.hpp"
 #include "keybind_profile.hpp"
-#include "local_profile_store.hpp"
+#include "../modules/core/config_json.hpp"
+#include <Windows.h>
+#include <optional>
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <wincrypt.h>
-#include <dpapi.h>
 #include <algorithm>
 #include <condition_variable>
 #include <thread>
@@ -22,7 +23,7 @@ namespace friends { void accept_cloud(const std::string&); }
 
 namespace configs::cloud {
 namespace {
-namespace store = local_profile_store;
+constexpr size_t response_limit = 1024 * 1024 + 256;
 namespace json = modules::config_json;
 using namespace std::chrono_literals;
 using failure = std::runtime_error;
@@ -31,7 +32,7 @@ std::function<void()> pending;
 std::string active_configs;
 int active_revision = 0;
 struct job { action task; std::string code; int id; };
-struct account { std::string seed, base; int rev = 0; };
+struct account { std::string seed; int rev = 0; };
 std::mutex control;
 std::condition_variable wake;
 std::optional<job> queued;
@@ -60,51 +61,10 @@ std::string digest(const std::string& value) {
         throw failure("Cannot hash profile");
     return hex(bytes,32);
 }
-auto identity_file() { return store::identity_path(); }
-
-void save(const account& a) {
-    auto data = a.seed + ":" + a.base + ":" + std::to_string(a.rev);
-    DATA_BLOB src{static_cast<DWORD>(data.size()),reinterpret_cast<BYTE*>(data.data())}, dst{};
-    if (!CryptProtectData(&src,L"OneStep",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&dst))
-        throw failure("Cannot protect account");
-    std::string encrypted(reinterpret_cast<char*>(dst.pbData),dst.cbData);
-    LocalFree(dst.pbData);
-    std::string error;
-    if (!store::detail::write_atomic(identity_file(),encrypted,error)) throw failure(error);
-    std::lock_guard lock(control);
-    current_seed = a.seed;
-}
 account load_account() {
-    account a;
-    const auto file = identity_file();
-    if (!std::filesystem::exists(file)) {
-        unsigned char bytes[32];
-        if (BCryptGenRandom(nullptr,bytes,32,BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0)
-            throw failure("Account creation failed");
-        a.seed=hex(bytes,32);
-        save(a);
-        return a;
-    }
-    if (std::filesystem::file_size(file)>4096) throw failure("Invalid account file");
-    std::ifstream input(file,std::ios::binary);
-    std::string encrypted((std::istreambuf_iterator<char>(input)),{});
-    DATA_BLOB src{static_cast<DWORD>(encrypted.size()),reinterpret_cast<BYTE*>(encrypted.data())}, dst{};
-    if (!CryptUnprotectData(&src,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&dst))
-        throw failure("Account locked - restore with recovery code");
-    std::string data(reinterpret_cast<char*>(dst.pbData),dst.cbData);
-    SecureZeroMemory(dst.pbData,dst.cbData);
-    LocalFree(dst.pbData);
-    const auto split = data.rfind(':');
-    if (split==std::string::npos || split<65) throw failure("Invalid account");
-    a.seed=data.substr(0,64);
-    a.base=data.substr(65,split-65);
-    a.rev=std::stoi(data.substr(split+1));
-    if (!code_ok(a.seed,64) || (!a.base.empty() && !code_ok(a.base,64))) throw failure("Invalid account");
-    std::lock_guard lock(control);
-    current_seed=a.seed;
-    return a;
+    if (current_seed.empty()) throw failure("Sign in first");
+    return {current_seed,active_revision};
 }
-
 struct handle {
     HINTERNET h;
     ~handle(){ if(h) WinHttpCloseHandle(h); }
@@ -138,7 +98,7 @@ response http(const account& a, const wchar_t* method, std::wstring path, std::s
         if (!WinHttpReadData(req.h,buffer,sizeof buffer,&read)) throw failure(offline);
         if (!read) break;
         r.data.append(buffer,read);
-        if (r.data.size()>2*store::maximum_bytes+256) throw failure("Response too large");
+        if (r.data.size()>response_limit) throw failure("Response too large");
     }
     return r;
 }
@@ -149,7 +109,7 @@ const json::value& field(const json::value& v,const char* key,json::kind kind=js
     return *f;
 }
 json::value parse(const std::string& str) {
-    auto doc=json::parse(str,2*store::maximum_bytes+256);
+    auto doc=json::parse(str,response_limit);
     if (!doc) throw failure("Invalid sync data");
     return std::move(*doc);
 }
@@ -165,8 +125,6 @@ void put(account& a,const std::string& names,const std::string& profiles,const s
     if (r.status!=200) throw failure(offline);
     a.rev=field(parse(r.data),"revision",json::kind::number).integer().value_or(0);
     if (!a.rev) throw failure("Invalid cloud revision");
-    a.base.clear();
-    save(a);
 }
 void write_current(const std::string& names,const std::string& profiles,const std::string& keys) {
     auto a=load_account();
@@ -182,7 +140,7 @@ void save_keys() {
     observed_keys=active_keys=keys;
 }
 void sync(account& a,action task) {
-    const bool restore=task==action::restore;
+    const bool restore=task==action::restore || task==action::create;
     auto remote=http(a,L"GET",L"/v1/profile");
     std::string names="[]", profiles="[]", keys=empty_keys;
     if (remote.status==200) {
@@ -196,13 +154,8 @@ void sync(account& a,action task) {
         if(doc.find("keybinds")) keys=field(doc,"keybinds",json::kind::object).raw;
         if (task==action::share && profiles!=active_configs)
             throw failure("Cloud changed - refresh and select the profile again");
-        if (restore && std::filesystem::exists(identity_file()))
-            std::filesystem::copy_file(identity_file(),identity_file().wstring()+L".before-restore",
-                std::filesystem::copy_options::overwrite_existing);
-        if (restore || a.rev!=rev || !a.base.empty()) {
-            a.base.clear(); a.rev=rev; save(a);
-        }
-    } else if (remote.status==404 && !restore && !a.rev && task==action::sync) {
+        a.rev=rev;
+    } else if (remote.status==404 && task==action::create) {
         keys=keybind_profile::capture();
         put(a,names,profiles,keys);
     } else throw failure("Cloud profile not found");
@@ -235,7 +188,37 @@ std::string run(const job& j) {
         return "Imported to cloud - not applied";
     }
     if (j.task==action::restore && !code_ok(j.code,64)) throw failure("Expected 64 character recovery code");
-    auto a=j.task==action::restore ? account{j.code,{},0} : load_account();
+    if (j.task==action::sign_out) {
+        save_keys();
+        configs::accept_cloud("[]");
+        friends::accept_cloud("[]");
+        keybind_profile::apply(empty_keys);
+        active_names.clear(); active_configs.clear(); active_keys.clear(); observed_keys.clear();
+        active_revision=0;
+        std::lock_guard lock(control);
+        SecureZeroMemory(current_seed.data(),current_seed.size());
+        current_seed.clear();
+        ui.signed_in=ui.needs_backup=false;
+        ++ui.generation;
+        return "Signed out";
+    }
+    if (j.task==action::restore || j.task==action::create) {
+        account session{j.code};
+        if (j.task==action::create) {
+            unsigned char bytes[32];
+            if (BCryptGenRandom(nullptr,bytes,sizeof bytes,BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0)
+                throw failure("Account creation failed");
+            session.seed=hex(bytes,sizeof bytes);
+            SecureZeroMemory(bytes,sizeof bytes);
+        }
+        sync(session,j.task);
+        std::lock_guard lock(control);
+        current_seed=std::move(session.seed);
+        ui.signed_in=true;
+        ui.needs_backup=j.task==action::create;
+        return "Cloud synced";
+    }
+    auto a=load_account();
     if (j.task!=action::revoke) sync(a,j.task);
     if (j.task==action::share || j.task==action::revoke) {
         const bool share=j.task==action::share;
@@ -253,6 +236,10 @@ void loop() {
     auto refresh=std::chrono::steady_clock::now();
     auto retry=refresh;
     while (!stopping || pending || queued) {
+        if (!ui.signed_in && !queued && !pending) {
+            wake.wait(lock,[]{return stopping || queued.has_value();});
+            continue;
+        }
         const auto now=std::chrono::steady_clock::now();
         const bool poll=!pending && !queued && now<refresh;
         if(poll && (!active_revision || now<retry || keybind_profile::capture()==observed_keys)) {
@@ -279,7 +266,6 @@ void loop() {
                 status=run(next);
             }
         }
-        catch (const std::filesystem::filesystem_error&) { status="Cannot access local cloud files"; }
         catch (const failure& e) { status=e.what(); }
         catch (...) { status="Sync error - check profile"; }
         lock.lock();
@@ -293,7 +279,7 @@ void loop() {
 
 bool enqueue(std::function<void()> operation) {
     std::lock_guard lock(control);
-    if (stopping || ui.busy || queued || pending) return false;
+    if (!ui.signed_in || stopping || ui.busy || queued || pending) return false;
     pending=std::move(operation);
     ui.busy=true;
     wake.notify_one();
@@ -312,11 +298,11 @@ void commit(const std::string& profiles) {
 }
 void start() {
     std::lock_guard lock(control);
-    if (worker.joinable() || identity_file().empty()) return;
+    if (worker.joinable()) return;
     active_names.clear(); active_keys.clear(); observed_keys.clear();
     active_configs.clear();
     active_revision=0;
-    ui.busy=true;
+    ui={};
     stopping=false;
     worker=std::thread(loop);
 }
@@ -328,10 +314,16 @@ void stop() {
     }
     wake.notify_one();
     if (worker.joinable()) worker.join();
+    std::lock_guard lock(control);
+    SecureZeroMemory(current_seed.data(),current_seed.size());
+    current_seed.clear();
+    ui={};
 }
 void request(action task,std::string code,int id) {
     std::lock_guard lock(control);
     if (stopping || ui.busy || queued) return;
+    const bool entering=task==action::restore || task==action::create;
+    if (entering==ui.signed_in) return;
     queued=job{task,std::move(code),id};
     ui.busy=true;
     ui.share_code.clear();

@@ -583,50 +583,126 @@ namespace gui::config_page
         const auto sync = cloud::snapshot();
         library.busy = library.busy || sync.busy;
         static int generation = 0;
+        static bool account_open = false, creating = false, sharing = false;
+        static bool backed_up = false, confirming = false;
+        static char recovery[66]{}, invite[34]{};
+        static double copied_until = 0;
         if (generation != sync.generation) {
             generation = sync.generation;
-            clear_editor();
-            state.selected = state.deleting = state.saving = 0;
-            state.favourites.clear();
+            state = {};
+            account_open = sync.needs_backup && !backed_up;
+            if (!sync.signed_in) backed_up = false;
+            creating = sharing = confirming = false;
+            copied_until = 0;
+            std::fill_n(invite, sizeof invite, 0);
+            std::fill_n(recovery, sizeof recovery, 0);
         }
-        if (ImGui::Button("Cloud")) ImGui::OpenPopup("Cloud account");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", sync.busy ? "Syncing..." : sync.status.c_str());
-        if (ImGui::BeginPopup("Cloud account")) {
-            static char code[65]{};
-            ImGui::TextUnformatted("Private by default  /  auto-sync every 30s");
-            ImGui::TextDisabled("%s",sync.busy ? "Syncing..." : sync.status.c_str());
-            ImGui::BeginDisabled(sync.busy);
-            if (ImGui::Button("Sync now")) cloud::request(task::sync);
+        if (sync.signed_in && !account_open) {
+            if (console_button("cloud", "Cloud", {88, 30}, true)) {
+                account_open = true;
+                sharing = confirming = false;
+            }
             ImGui::SameLine();
-            if (ImGui::Button("Copy recovery code")) {
-                const auto secret = cloud::recovery_code();
-                if (!secret.empty()) ImGui::SetClipboardText(secret.c_str());
+            ImGui::TextDisabled("%s", sync.busy ? "Syncing..." : sync.status.c_str());
+        }
+        if (!sync.signed_in || account_open) {
+            const auto space = ImGui::GetContentRegionAvail();
+            const float width = std::clamp(space.x, 1.f, 460.f);
+            const float height = std::clamp(space.y, 1.f, sharing ? 382.f : 322.f);
+            const auto pos = ImGui::GetCursorScreenPos();
+            ImGui::SetCursorScreenPos({pos.x+(space.x-width)*.5f, pos.y+(space.y-height)*.5f});
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {22,20});
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12.f);
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8,10});
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(.057f,.057f,.076f,.98f));
+            if (ImGui::BeginChild("cloud_panel", {width,height}, true)) {
+                const float w = std::max(1.f, ImGui::GetContentRegionAvail().x);
+                const ImVec2 full(w,34), half(std::max(1.f,(w-8)/2),32);
+                const auto copy = [&](const std::string& value) {
+                    if (value.empty()) return;
+                    ImGui::SetClipboardText(value.c_str());
+                    copied_until = ImGui::GetTime()+2;
+                };
+                {
+                    typography::scoped_font title(font(true), 19.f);
+                    ImGui::TextUnformatted("OneStep Cloud");
+                }
+                ImGui::TextDisabled("%s", sync.busy ? "Connecting..." :
+                    sync.status.empty() ? "Profiles, friends and keybinds" : sync.status.c_str());
+                ImGui::Separator();
+                ImGui::BeginDisabled(sync.busy);
+                if (!sync.signed_in) {
+                    if (!creating) {
+                        ImGui::TextUnformatted("Sign in with your private recovery code");
+                        ImGui::SetNextItemWidth(-1);
+                        const bool enter = ImGui::InputTextWithHint("##private", "64-character recovery code",
+                            recovery, sizeof recovery, ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+                        if (console_button("login","Sign in",full,true) || enter) {
+                            cloud::request(task::restore,recovery);
+                            std::fill_n(recovery,sizeof recovery,0);
+                        }
+                        ImGui::TextDisabled("Session only. Sign in again after restarting.");
+                        if (console_button("new","Create a separate account",full)) {
+                            std::fill_n(recovery,sizeof recovery,0);
+                            creating=true;
+                        }
+                    } else {
+                        ImGui::TextWrapped("Start with an empty account? This will not recover existing profiles. Save the new code before closing the game.");
+                        if (console_button("cancel","Back to sign in",half)) creating=false;
+                        ImGui::SameLine();
+                        if (console_button("create","Create account",half,true)) cloud::request(task::create);
+                    }
+                } else {
+                    if (console_button("account","Account",half,!sharing)) sharing=false;
+                    ImGui::SameLine();
+                    if (console_button("sharing","Sharing",half,sharing)) sharing=true;
+                    if (!sharing) {
+                        ImGui::TextWrapped("Keep your recovery code private. It grants full access and is not saved by OneStep.");
+                        if (console_button("copy",ImGui::GetTime()<copied_until ? "Copied" : "Copy recovery code",full,true))
+                            copy(cloud::recovery_code());
+                        if (sync.needs_backup && !backed_up)
+                            ImGui::Checkbox("I saved my recovery code", &backed_up);
+                        else {
+                            if (console_button("refresh",confirming ? "Cancel" : "Sync now",half)) {
+                                if (!confirming) cloud::request(task::sync);
+                                confirming=false;
+                            }
+                            ImGui::SameLine();
+                            if (console_button("logout",confirming ? "Confirm sign out" : "Sign out",half,false,true)) {
+                                if (confirming) cloud::request(task::sign_out);
+                                confirming=!confirming;
+                            }
+                        }
+                    } else {
+                        const auto it=std::find_if(library.entries.begin(),library.entries.end(),
+                            [](const auto& item){return item.id==state.editing;});
+                        if (it!=library.entries.end()) {
+                            ImGui::Text("Saved profile: %s",it->name.c_str());
+                            ImGui::TextDisabled("Anyone with the code can read this profile.");
+                            if (console_button("share","Create public code",half,true)) cloud::request(task::share,{},it->id);
+                            ImGui::SameLine();
+                            if (console_button("revoke","Revoke code",half,false,true)) cloud::request(task::revoke,{},it->id);
+                        } else ImGui::TextDisabled("Open a saved profile for editing to share it.");
+                        if (!sync.share_code.empty() && console_button("public",ImGui::GetTime()<copied_until ? "Copied" : "Copy share code",full))
+                            copy(sync.share_code);
+                        ImGui::Separator();
+                        ImGui::SetNextItemWidth(-1);
+                        ImGui::InputTextWithHint("##invite","32-character share code",invite,sizeof invite,ImGuiInputTextFlags_Password);
+                        if (console_button("import","Import a copy",full,true)) {
+                            cloud::request(task::import_code,invite);
+                            std::fill_n(invite,sizeof invite,0);
+                        }
+                    }
+                    if ((!sync.needs_backup || backed_up) && console_button("back","Back to profiles",full))
+                        account_open=false;
+                }
+                ImGui::EndDisabled();
             }
-            ImGui::TextDisabled("Keep this private. Anyone with it can edit your account.");
-            ImGui::Separator();
-            if (state.editing) {
-                ImGui::Text("Saved profile: %s",state.name);
-                ImGui::TextDisabled("Shares its saved name, description and settings.");
-                if (ImGui::Button("Make public by code")) cloud::request(task::share,{},state.editing);
-                ImGui::SameLine();
-                if (ImGui::Button("Revoke")) cloud::request(task::revoke,{},state.editing);
-            } else ImGui::TextDisabled("Select a profile first to share it.");
-            if (!sync.share_code.empty() && ImGui::Button("Copy public share code"))
-                ImGui::SetClipboardText(sync.share_code.c_str());
-            ImGui::SetNextItemWidth(-1.f);
-            ImGui::InputTextWithHint("##code","Paste share or recovery code",code,sizeof code,ImGuiInputTextFlags_Password);
-            if (ImGui::Button("Import shared copy")) {
-                cloud::request(task::import_code,code);
-                std::fill_n(code,sizeof code,0);
-            }
-            ImGui::TextDisabled("Save your current recovery code before switching.");
-            if (ImGui::Button("Restore profiles, friends and keybinds")) {
-                cloud::request(task::restore,code);
-                std::fill_n(code,sizeof code,0);
-            }
-            ImGui::EndDisabled();
-            ImGui::EndPopup();
+            ImGui::EndChild();
+            ImGui::PopStyleColor(6);
+            ImGui::PopStyleVar(8);
+            ImGui::PopID();
+            return;
         }
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         const ImVec2 origin = ImGui::GetCursorScreenPos();
