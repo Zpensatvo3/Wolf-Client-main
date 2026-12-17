@@ -36,6 +36,8 @@
 #include "../src/modules/combat/blatant_aim_config.hpp"
 #include "../src/modules/combat/legit_aim_config.hpp"
 #include <limits>
+#include <iostream>
+#include <typeinfo>
 #include <cassert>
 #include <set>
 #include "../src/modules/core/settings_store.hpp"
@@ -80,7 +82,12 @@ void check_contract(std::initializer_list<const char*> expected)
             }
         }
     }
-    assert(keys == std::set<std::string>(expected.begin(), expected.end()));
+    const std::set<std::string> required(expected.begin(), expected.end());
+    for (const auto& key : required)
+        if (!keys.count(key)) std::cerr << typeid(Model).name() << " missing: " << key << '\n';
+    for (const auto& key : keys)
+        if (!required.count(key)) std::cerr << typeid(Model).name() << " unexpected: " << key << '\n';
+    assert(keys == required);
 }
 
 class anchor_fixture final : public modules::module
@@ -102,7 +109,7 @@ int main()
 {
     check_contract<module_settings::anchor_macro>({"execution_mode","while_use","stop_on_kill","click_simulation","place_chance",
         "switch_delay","switch_chance","glowstone_delay","glowstone_chance","explode_delay","explode_chance",
-        "explode_slot","only_own","only_charge","mode",
+        "explode_slot","only_own","only_charge","switch_back","mode",
         "legit_switch_delay","legit_place_delay","legit_charge_delay","legit_detonate_delay","legit_return_delay",
         "legit_randomize","legit_variance","legit_hybrid_slot_input","legit_camera_movement","legit_camera_strength",
         "blatant_switch_delay","blatant_place_delay","blatant_charge_delay","blatant_detonate_delay","blatant_return_delay",
@@ -112,6 +119,7 @@ int main()
     assert(macro.settings.read().blatant_place_delay == 500 && macro.settings.read().blatant_variance == 0);
     assert(macro.apply_config_settings(R"({"execution_mode":1})"));
     assert(macro.settings.read().execution_mode == 1);
+    assert(macro.settings.read().switch_back); // Legacy profiles omit this field.
     const auto macro_saved = macro.export_config_settings();
     assert(!macro.apply_config_settings(R"({"mode":2,"legit_switch_delay":5})"));
     assert(macro.export_config_settings() == macro_saved);
@@ -135,7 +143,7 @@ int main()
     check_contract<jump_circles>({"style","trigger","radius","lifetime","opacity","theme_color","color","glow"});
     check_contract<block_highlight>({"opacity","fill","fill_opacity","theme_color","color","glow"});
     check_contract<view_model>({"x","y","z","scale","pitch","yaw","roll","both_hands"});
-    check_contract<cape>({"style","tint_art","length","width","animate","motion","physics","opacity","theme_color","color","glow"});
+    check_contract<cape>({"style","tint_art","length","width","animate","motion","physics","opacity","theme_color","color","glow","depth","shading","trim"});
     check_contract<china_hat>({"style","radius","height","offset","opacity","theme_color","color","glow","animate","animation_speed"});
     settings_fixture<china_hat> hat;
     assert(hat.apply_config_settings(R"({"style":2,"opacity":0.45})"));
@@ -249,7 +257,7 @@ int main()
     check_contract<block_esp>({"line_thickness","fill_opacity","selected_blocks"});
     check_contract<radar>({"size","range","position_x","position_y","background_opacity","rotate_with_player","show_names","show_distance_rings","show_cardinals","show_player_count"});
     check_contract<spotify_hud>({"position_x","position_y","background_opacity","show_artwork","show_progress","show_visualizer","show_brand","show_lyrics","enable_lyrics","show_when_idle"});
-    check_contract<nametag>({"scale","show_health","show_armor"});
+    check_contract<nametag>({"scale","show_health","show_armor","show_durability"});
     check_contract<chams>({"opacity","glow","glow_strength","glow_radius","through_walls","theme_color","ignore_friends","visible_color","hidden_color"});
     check_contract<watermark>({"scale","position_x","position_y"});
     check_contract<arraylist>({"scale","position_x","position_y","bar_glow","text_shadow","bg_opacity","bar_width","show_keybinds"});

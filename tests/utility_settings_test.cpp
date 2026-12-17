@@ -14,6 +14,8 @@
 #include "../src/modules/misc/elytra_swapper.hpp"
 #include "../src/modules/misc/pot_refill.hpp"
 #include <cassert>
+#include <iostream>
+#include <typeinfo>
 #include <set>
 
 template<class Model>
@@ -56,7 +58,12 @@ void check_contract(std::initializer_list<const char*> expected)
             }
         }
     }
-    assert(keys == std::set<std::string>(expected.begin(), expected.end()));
+    const std::set<std::string> required(expected.begin(), expected.end());
+    for (const auto& key : required)
+        if (!keys.count(key)) std::cerr << typeid(Model).name() << " missing: " << key << '\n';
+    for (const auto& key : keys)
+        if (!required.count(key)) std::cerr << typeid(Model).name() << " unexpected: " << key << '\n';
+    assert(keys == required);
 }
 
 int main()
@@ -70,10 +77,13 @@ int main()
     check_contract<auto_armor>({"action_delay_ms", "protect_elytra", "work_without_inventory"});
     check_contract<auto_tool>({"require_left_click", "prefer_hotbar_only"});
     check_contract<pearl_macro>({"switch_delay", "return_delay"});
-    check_contract<mouse_tweaks>({"right_click_tweak", "left_click_with_item", "left_click_without_item"});
+    check_contract<mouse_tweaks>({"right_click_tweak", "left_click_with_item", "left_click_without_item", "allow_armor_slots"});
+    settings_fixture<mouse_tweaks> legacy_mouse;
+    assert(legacy_mouse.apply_config_settings(R"({"right_click_tweak":false})"));
+    assert(!legacy_mouse.settings.read().right_click_tweak && !legacy_mouse.settings.read().allow_armor_slots);
     check_contract<bridge_assist>({"edge_offset", "unsneak_delay", "require_block_item", "only_while_moving"});
     check_contract<chest_stealer>({"min_delay_ms", "max_delay_ms", "open_reaction_ms", "random_slot_order"});
-    check_contract<elytra_swapper>({"target_mode", "swap_delay_ms", "use_hotbar", "work_without_inventory"});
+    check_contract<elytra_swapper>({"target_mode", "swap_delay_ms", "use_hotbar", "work_without_inventory", "stop_movement"});
     check_contract<pot_refill>({"delay_ms", "random_delay", "max_delay_ms", "slot_order"});
 
     assert(sprint{}.stop_while_using_item && fast_place{}.delay == 0);

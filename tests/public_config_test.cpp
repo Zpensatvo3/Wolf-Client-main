@@ -16,6 +16,7 @@ namespace modules {
     module::module(const char* n, const char* c, const char* id) : id_storage(id ? id : n), name(n), category(c) {}
     void module::run(::cache&) {}
     void module::render_options() {}
+    void module::key_bind_selector(float) {}
     void module::on_enable(::cache&) {}
     void module::on_disable(::cache&) {}
     const char* module::get_id() const { return id_storage.c_str(); }
