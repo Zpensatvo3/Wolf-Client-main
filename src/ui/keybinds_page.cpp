@@ -5,7 +5,6 @@
 #include "keybinds_model.hpp"
 #include "keyboard_layout.hpp"
 #include "workspace_style.hpp"
-#include "../configs/keybind_profile.hpp"
 #include "../gui/gui.hpp"
 #include "../gui/ui_state.hpp"
 #include "../gui/widgets.hpp"
@@ -29,7 +28,6 @@ namespace
         std::string category;
         std::array<float, 104> hover{}, selection{};
         float reveal = 0.f;
-        float save_toggle = -1.f;
         int scroll_selected = 0;
         std::string scroll_search;
         std::string scroll_category;
@@ -50,12 +48,6 @@ namespace
             next = c == ' ';
         }
         return value;
-    }
-
-    void save_feedback()
-    {
-        if (!configs::keybind_profile::flush(true))
-            gui::push_workspace_toast(configs::keybind_profile::status(), false);
     }
 
     void keyboard_deck(float width)
@@ -286,8 +278,7 @@ namespace
 
                 ImGui::Dummy({0.f, 4.f});
                 const auto list = gui::keybinds_model::filtered(state.search, state.category);
-                const float error_h = configs::keybind_profile::healthy() ? 0.f : 22.f;
-                const float list_h = std::max(40.f, ImGui::GetContentRegionAvail().y - error_h);
+                const float list_h = std::max(40.f, ImGui::GetContentRegionAvail().y);
 
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
                 if (ImGui::BeginChild("##module_selection", {inner_w, list_h}, ImGuiChildFlags_None,
@@ -346,10 +337,8 @@ namespace
 
                         if (clicked)
                         {
-                            const bool changed = is_assigned
-                                ? gui::keybinds_model::clear(*entry)
-                                : gui::keybinds_model::assign(*entry, state.selected);
-                            if (changed) save_feedback();
+                            if (is_assigned) gui::keybinds_model::clear(*entry);
+                            else gui::keybinds_model::assign(*entry, state.selected);
                         }
                         ImGui::EndDisabled();
 
@@ -357,7 +346,7 @@ namespace
                         ImGui::BeginDisabled(entry->get_keybind() == 0);
                         if (gui::icon_action("##clear_binding", "\xEF\x80\x8D", "x", "Remove binding", true))
                         {
-                            if (gui::keybinds_model::clear(*entry)) save_feedback();
+                            gui::keybinds_model::clear(*entry);
                         }
                         ImGui::EndDisabled();
                         ImGui::SetCursorScreenPos({p.x, p.y + row_h + 4.f});
@@ -373,8 +362,6 @@ namespace
                 ImGui::EndChild();
                 ImGui::PopStyleVar();
 
-                if (!configs::keybind_profile::healthy())
-                    ImGui::TextColored({0.95f, 0.42f, 0.48f, 1.f}, "%s", configs::keybind_profile::status().c_str());
 
                 ImGui::PopStyleVar();
             }
@@ -385,58 +372,6 @@ namespace
 }
 
 void gui::keybinds_page::reset() { state = {}; }
-
-void gui::keybinds_page::render_storage_consent()
-{
-    using namespace configs::keybind_profile;
-    if (storage_consent() == consent::pending && !ImGui::IsPopupOpen("Save keybinds locally?"))
-        ImGui::OpenPopup("Save keybinds locally?");
-
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {.5f, .5f});
-    ImGui::SetNextWindowSize({(std::min)(420.f, (std::max)(220.f, ImGui::GetMainViewport()->WorkSize.x - 32.f)), 0.f}, ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.f, 20.f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 10.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.f, 10.f));
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(.047f, .047f, .060f, 1.f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.f, 1.f, 1.f, .12f));
-
-    if (ImGui::BeginPopupModal("Save keybinds locally?", nullptr,
-        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar))
-    {
-        {
-            gui::typography::scoped_font body_font(regular(), 14.f);
-            {
-                gui::typography::scoped_font title_font(bold(), 17.5f);
-                ImGui::TextUnformatted("Save keybinds locally?");
-            }
-            ImGui::PushStyleColor(ImGuiCol_Text, ws::text_secondary);
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
-            ImGui::TextUnformatted("Allow OneStep to store your keybinds on this computer and restore them automatically next session?");
-            ImGui::TextUnformatted("If declined, bindings remain session-only and previously saved bindings are cleared. You can change this anytime in Keybinds.");
-            ImGui::PopTextWrapPos();
-            ImGui::PopStyleColor();
-            ImGui::Dummy({0.f, 4.f});
-
-            const float half = (ImGui::GetContentRegionAvail().x - 8.f) * 0.5f;
-            if (gui::action_button("Decline", {half, 36.f}, gui::action_tone::neutral))
-            {
-                if (!set_storage_consent(false)) gui::push_workspace_toast(status(), false);
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SameLine(0.f, 8.f);
-            if (gui::action_button("Accept", {half, 36.f}, gui::action_tone::accent))
-            {
-                if (!set_storage_consent(true)) gui::push_workspace_toast(status(), false);
-                ImGui::CloseCurrentPopup();
-            }
-        }
-        ImGui::EndPopup();
-    }
-    ImGui::PopStyleColor(2);
-    ImGui::PopStyleVar(5);
-}
 
 void gui::keybinds_page::render()
 {
@@ -455,7 +390,7 @@ void gui::keybinds_page::render()
     const ImVec2 top = ImGui::GetCursorScreenPos();
     auto* draw = ImGui::GetWindowDrawList();
 
-    // Top control strip: Keyboard heading + bound count + Save locally toggle switch
+    // Top control strip: Keyboard heading + bound count
     int bound_total = 0;
     for (int c : gui::keybinds_model::counts()) bound_total += c;
     char stat_buf[32]{};
@@ -468,33 +403,8 @@ void gui::keybinds_page::render()
         bound_total > 0 ? tint(0.14f) : IM_COL32(255, 255, 255, 9),
         bound_total > 0 ? tint(0.35f) : ws::hairline);
 
-    bool save_locally = configs::keybind_profile::storage_consent() == configs::keybind_profile::consent::accepted;
-    const float toggle_row_w = 212.f;
     if (avail.x >= 380.f)
-    {
-        const ImVec2 tpos(top.x + avail.x - toggle_row_w, top.y);
-        ImGui::SetCursorScreenPos(tpos);
-        if (ImGui::InvisibleButton("##save_keybinds_toggle", {toggle_row_w, 26.f}))
-        {
-            save_locally = !save_locally;
-            if (!configs::keybind_profile::set_storage_consent(save_locally))
-                gui::push_workspace_toast(configs::keybind_profile::status(), false);
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-        const float target = save_locally ? 1.f : 0.f;
-        if (state.save_toggle < 0.f) state.save_toggle = target;
-        else state.save_toggle = gui::approach(state.save_toggle, target, 18.f);
-        const float eased = state.save_toggle * state.save_toggle * (3.f - 2.f * state.save_toggle);
-
-        draw->AddText(regular(), 12.5f, ImVec2(tpos.x, tpos.y + 6.f), ws::text_secondary, "Save keybinds locally");
-        const ImVec2 pill_min(tpos.x + toggle_row_w - 32.f, tpos.y + 4.f);
-        const ImVec2 pill_max(tpos.x + toggle_row_w, tpos.y + 22.f);
-        draw->AddRectFilled(pill_min, pill_max, ws::blend_u32(IM_COL32(34, 35, 44, 255), accent_u32(), eased), 9.f);
-        draw->AddRect(pill_min, pill_max, eased > 0.2f ? tint(0.5f) : ws::hairline_strong, 9.f);
-        draw->AddCircleFilled(ImVec2(pill_min.x + 9.f + eased * 14.f, pill_min.y + 9.f), 6.f,
-            eased > 0.25f ? ws::text_primary : ws::text_secondary, 16);
-    }
-
+        draw->AddText(regular(), 12.5f, ImVec2(top.x + avail.x - 100.f,top.y + 6.f), ws::text_secondary,"Private cloud");
     ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + 34.f));
     keyboard_deck(avail.x);
 

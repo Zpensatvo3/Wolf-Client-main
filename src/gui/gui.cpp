@@ -15,7 +15,6 @@
 #include "../ui/grim_ui.hpp"
 #include "../ui/hud_editor.hpp"
 #include "../ui/config_page.hpp"
-#include "../configs/keybind_profile.hpp"
 #include "../ui/themes_page.hpp"
 #include <Windows.h>
 #include <gl/GL.h>
@@ -622,7 +621,6 @@ static bool uninit(HDC device)
     }
     if (imGuiContext) {
         gui::grim::reset_runtime_state();
-        configs::keybind_profile::flush(true);
         gui::reset_widget_runtime_state();
         services::game::render_frame_cache::reset();
         if (opengl_backend_ready) ImGui_ImplOpenGL3_Shutdown();
@@ -1203,7 +1201,6 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 	if (gui::draw != panel_was_open)
 		sync_panel_input();
 	gui::ui_state::flush_preferences(false, ImGui::IsAnyItemActive());
-	configs::keybind_profile::flush();
 	ImGui::EndFrame();
 	ImGui::Render();
 	ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

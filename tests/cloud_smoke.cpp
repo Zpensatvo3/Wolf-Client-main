@@ -2,7 +2,15 @@
 #include "../src/configs/cloud.cpp"
 #include <cassert>
 #include <iostream>
-namespace friends { void initialize(const std::filesystem::path&) {} }
+namespace friends {
+    std::string names;
+    void accept_cloud(const std::string& value) { names=value; }
+}
+namespace configs::keybind_profile {
+    std::string keys=cloud::empty_keys;
+    std::string capture(){ return keys; }
+    bool apply(const std::string& payload){keys=payload;return true;}
+}
 
 int main(int argc,char** argv) {
     using namespace configs::cloud;
@@ -10,22 +18,16 @@ int main(int argc,char** argv) {
     auto root=std::filesystem::absolute(argv[2]);
     if(!std::filesystem::create_directory(root) ||
        !SetEnvironmentVariableW(L"LOCALAPPDATA",root.c_str()) ||
-       store::default_path().parent_path()!=root/L"onestep") return 3;
+       identity_file().parent_path()!=root/L"onestep") return 3;
     configs::initialize();
     try {
-        std::string error;
-        const auto path=store::default_path();
-        assert(store::update_section(path,"friends","[\"Example\"]",error));
-        assert(store::update_section(path,"keybinds","{}",error));
         auto wait=[] {
             for(int i=0;i<600 && snapshot().busy;++i) std::this_thread::sleep_for(50ms);
             assert(!snapshot().busy);
         };
         auto no_disk=[&] {
-            std::optional<std::string> raw;
-            assert(store::read_section(path,"configs",raw,error) && !raw);
-            assert(store::read_section(path,"keybinds",raw,error) && raw=="{}");
-            assert(!std::filesystem::exists(path.wstring()+L".before-sync"));
+            for(const auto& file:std::filesystem::directory_iterator(root/L"onestep"))
+                assert(file.path()==identity_file() || file.path()==identity_file().wstring()+L".before-restore");
         };
         start(); wait();
         auto a=load_account();
@@ -35,7 +37,7 @@ int main(int argc,char** argv) {
         assert(configs::get_snapshot().entries.size()==1);
         no_disk();
         auto stale=a;
-        assert(http(stale,L"PUT",L"/v1/profile",body_for("[]","[]")).status==409);
+        assert(http(stale,L"PUT",L"/v1/profile",body_for("[]","[]",empty_keys)).status==409);
         request(action::share,{},1); wait();
         const auto link=snapshot().share_code;
         assert(code_ok(link,32));
@@ -43,14 +45,24 @@ int main(int argc,char** argv) {
         assert(configs::get_snapshot().entries.size()==2);
         request(action::revoke,{},1); wait();
         no_disk();
-        stop(); configs::shutdown();
+        assert(enqueue([]{commit_friends("[\"Example\"]");})); wait();
+        const std::string custom=R"({"menu_key":46,"modules":[{"id":"watermark","keybind":65}]})";
+        stop();
+        configs::keybind_profile::keys=custom;
+        save_keys();
+        configs::keybind_profile::keys=empty_keys;
+        friends::names.clear();
+        configs::shutdown();
         configs::initialize();
         assert(configs::get_snapshot().entries.empty());
         start(); wait();
         assert(configs::get_snapshot().entries.size()==2);
         request(action::restore,a.seed); wait();
         no_disk();
-        assert(store::update_section(path,"friends","[]",error));
+        assert(friends::names=="[\"Example\"]");
+        assert(configs::keybind_profile::keys==custom);
+        assert(enqueue([]{commit_friends("[]");})); wait();
+        assert(friends::names=="[]");
         configs::refresh(); wait();
         assert(configs::get_snapshot().entries.size()==2);
         configs::remove(1); wait();

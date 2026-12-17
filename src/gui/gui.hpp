@@ -18,7 +18,7 @@ namespace gui
 	inline std::atomic_bool should_unload{false};
 	inline std::atomic_bool loader_visible{true};
 	// Configurable Click GUI menu toggle shortcut (defaults to Insert).
-	inline int menu_key = VK_INSERT;
+	inline std::atomic_int menu_key{VK_INSERT};
 	inline bool menu_key_scanning = false;
 	inline bool suppress_menu_key_until_release = false;
 	inline std::atomic_bool suppress_escape_until_release{false};

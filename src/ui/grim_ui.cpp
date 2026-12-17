@@ -77,11 +77,11 @@ namespace
 
     constexpr rail_item rail_items[]{
         { nav_page::modules,    "Modules",    "Browse, filter and configure client modules", "\xEF\x87\x9E", 0xF1DE },
-        { nav_page::configs,    "Configs",    "Local profiles and saved module setups",      "\xEF\x81\xBC", 0xF07C },
+        { nav_page::configs,    "Configs",    "Private cloud profiles",                     "\xEF\x81\xBC", 0xF07C },
         { nav_page::keybinds,   "Keybinds",   "Visual keyboard map and module shortcuts",    "\xEF\x84\x9C", 0xF11C },
         { nav_page::appearance, "Appearance", "Dynamic accent palettes and motion preferences", "\xEF\x94\xBF", 0xF53F },
         { nav_page::hud,        "HUD Editor", "Interactive on-screen overlay placement",     "\xEF\x84\x88", 0xF108 },
-        { nav_page::friends,    "Friends",    "Session friend list and server lookup",       "\xEF\x83\x80", 0xF0C0 },
+        { nav_page::friends,    "Friends",    "Cloud friends and server lookup",            "\xEF\x83\x80", 0xF0C0 },
     };
 
     struct runtime_state
@@ -1289,7 +1289,6 @@ namespace
             render_console_body(ImVec2(content_origin.x, content_origin.y + header_height),
                 content_w, shell_h - header_height, callbacks);
 
-            gui::keybinds_page::render_storage_consent();
         }
         ImGui::End();
         ImGui::PopStyleColor();

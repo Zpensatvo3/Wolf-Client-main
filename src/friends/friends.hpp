@@ -16,7 +16,7 @@ namespace friends
 		bool friend_added = false;
 	};
 
-	void initialize(const std::filesystem::path& path = {});
+	void accept_cloud(const std::string& names);
 
 	bool is_friend(std::string_view name);
 	bool is_friend(const maps::Entity& entity);

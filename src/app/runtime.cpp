@@ -3,7 +3,6 @@
 #include "../cache/cache.hpp"
 #include "../configs/configs.hpp"
 #include "../configs/cloud.hpp"
-#include "../configs/keybind_profile.hpp"
 #include "../friends/friends.hpp"
 #include "../gui/gui.hpp"
 #include "../loader/loader_ui.hpp"
@@ -104,8 +103,6 @@ void app::run()
         loader_ui::stage(3, "Registering client modules");
         services.modules_started = true;
         modules::init();
-        configs::keybind_profile::initialize();
-        friends::initialize();
 
         loader_ui::stage(4, "Installing OpenGL render hook");
         if (!gui::init()) { loader_ui::fail("OpenGL renderer hook could not be installed"); return; }

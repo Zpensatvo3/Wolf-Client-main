@@ -111,13 +111,9 @@ Public config'in `modules/id/enabled/keybind/settings` biçimi korunur.
 önce bu bağı kaldır veya güncel DLL kullan. Yerel binding-only export/apply aynı
 JSON parser ve stable ID'leri kullanır; gameplay ayarı veya enabled yüklemez.
 
-Yerel profil `%LOCALAPPDATA%/onestep/profile.json` (`keybinds` bölümü) içindedir ve DLL hedefleri
-arasında ortaktır. Registry sonrası, hook/tick öncesi yüklenir. Bilinmeyen ID
-atlanır; geçersiz/tekrarlı kayıt tüm yüklemeyi değişiklik yapmadan reddeder.
-Bozuk dosya yeni bir kullanıcı değişikliği olana kadar ezilmez.
-Yeni sayfa hemen, eski yakalayıcı/public import 400 ms debounce ve shutdown flush
-ile yazar. Temp dosyanın atomic değişimi başarısızsa eski profil korunur.
-Hata toast/metinle bildirilir; cloud yüklemesi veya ikinci dispatch sistemi yoktur.
+Modül ve menü tuşları özel bulut hesabından yüklenir. Tuş değişiklikleri
+arka planda eşitlenir. Cihazda profil, arkadaş listesi veya tuş dosyası
+saklanmaz. Paylaşım kodları kişisel tuş atamalarını içermez.
 
 ## Temizlik ve uyumluluk
 

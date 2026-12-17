@@ -6,9 +6,25 @@ const problem = status => reply({error: status}, status);
 const bytes = s => encoder.encode(s).length;
 const text = (s, n) => typeof s === "string" && bytes(s) <= n && !s.includes("\0");
 
+function validBindings(keys) {
+  if (!keys || Object.keys(keys).length !== 2 || !Array.isArray(keys.modules) ||
+      keys.modules.length > 128) return false;
+  const vk = n => Number.isInteger(n) && ((n >= 0 && n <= 255) || n === 269);
+  if (!vk(keys.menu_key) || [0,1,2,27,35,91,92].includes(keys.menu_key)) return false;
+  const seen = new Set();
+  for (const entry of keys.modules) {
+    if (!text(entry?.id,128) || !entry.id || seen.has(entry.id) ||
+        Object.keys(entry).length !== 2 || !vk(entry.keybind)) return false;
+    seen.add(entry.id);
+  }
+  return true;
+}
+
 function valid(data) {
+  const hasKeys = data?.keybinds !== undefined;
+  if (hasKeys && !validBindings(data.keybinds)) return false;
   if (!Array.isArray(data?.friends) || !Array.isArray(data.configs) ||
-      Object.keys(data).length !== 2 || data.friends.length > 8192 ||
+      Object.keys(data).length !== (hasKeys ? 3 : 2) || data.friends.length > 8192 ||
       data.configs.length > 512 || !data.friends.every(s => text(s, 128) && s.trim())) return false;
   const ids = new Set();
   for (const c of data.configs) {
@@ -73,7 +89,7 @@ async function handle(req, env) {
   catch { return problem(422); }
   if (!rev && !(await env.CREATE.limit({key:ip})).success) return problem(429);
   const result = rev
-    ? await env.DB.prepare("UPDATE profiles SET body=?,revision=revision+1,updated=unixepoch() WHERE owner=? AND revision=? RETURNING revision").bind(body,owner,rev).first()
+    ? await env.DB.prepare("UPDATE profiles SET body=?1,revision=revision+1,updated=unixepoch() WHERE owner=?2 AND revision=?3 AND (json_type(body,'$.keybinds') IS NULL OR json_type(?1,'$.keybinds')='object') RETURNING revision").bind(body,owner,rev).first()
     : await query("INSERT INTO profiles(owner,body) VALUES(?,?) ON CONFLICT DO NOTHING RETURNING revision",body);
   return result ? reply(result) : problem(409);
 }

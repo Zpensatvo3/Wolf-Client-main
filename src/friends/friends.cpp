@@ -1,5 +1,5 @@
 #include "friends.hpp"
-#include "../configs/local_profile_store.hpp"
+#include <stdexcept>
 #include "../configs/cloud.hpp"
 #include "../modules/core/config_json.hpp"
 #include "../platform/jni/jni_context.hpp"
@@ -22,7 +22,6 @@ namespace
 	struct friend_state
 	{
 		std::mutex mutex;
-		std::filesystem::path profile_path;
 		std::unordered_map<std::string, std::string> names;
 		std::vector<std::string> server_players;
 		std::string local_player;
@@ -54,24 +53,6 @@ namespace
 		return result;
 	}
 
-	void persist_friends(const std::filesystem::path& path, const std::vector<std::string>& sorted_names)
-	{
-		if (path.empty()) return;
-		std::string array = "[";
-		for (std::size_t i = 0; i < sorted_names.size(); ++i)
-		{
-			if (i > 0) array += ',';
-			array += '"' + modules::config_json::escape(sorted_names[i]) + '"';
-		}
-		array += ']';
-		std::string error;
-		if (!configs::local_profile_store::update_section(path, "friends", array, error)) {
-			friends::initialize(path);
-			std::lock_guard lock(state.mutex);
-			state.status = "Not saved: " + error;
-		}
-	}
-
 	std::vector<std::string> sorted_names_locked()
 	{
 		std::vector<std::string> result;
@@ -100,37 +81,19 @@ namespace
 
 }
 
-void friends::initialize(const std::filesystem::path& path)
+void friends::accept_cloud(const std::string& names)
 {
-	std::lock_guard guard(configs::cloud::changes);
-	const auto resolved = configs::local_profile_store::resolve_path(path);
-	std::optional<std::string> raw_friends;
-	std::string error;
-	const bool read_ok = !resolved.empty() &&
-		configs::local_profile_store::read_section(resolved, "friends", raw_friends, error);
-
-	std::lock_guard lock(state.mutex);
-	if (!raw_friends) raw_friends = "[]";
-	const auto parsed = modules::config_json::parse(*raw_friends,
-		configs::local_profile_store::maximum_bytes);
-	if (!read_ok || !parsed || parsed->type != modules::config_json::kind::array ||
-		std::any_of(parsed->items.begin(), parsed->items.end(), [](const auto& item) {
-			return item.type != modules::config_json::kind::string;
-		})) {
-		state.profile_path.clear();
-		state.status = "Friends unavailable. Check your local profile.";
-		return;
-	}
-	state.profile_path = resolved;
-	state.names.clear();
-	state.status.clear();
-	for (const auto& item : parsed->items)
-	{
-		if (item.type != modules::config_json::kind::string) continue;
-		const std::string display = trim(item.text);
-		if (!display.empty())
-			state.names[normalize(display)] = display;
-	}
+    const auto parsed=modules::config_json::parse(names,512*1024);
+    if (!parsed || parsed->type!=modules::config_json::kind::array)
+        throw std::runtime_error("Invalid friends list");
+    decltype(state.names) next;
+    for(const auto& item:parsed->items) {
+        if(item.type!=modules::config_json::kind::string) throw std::runtime_error("Invalid friend name");
+        next[normalize(item.text)]=item.text;
+    }
+    std::lock_guard lock(state.mutex);
+    state.names.swap(next);
+    state.status.clear();
 }
 
 bool friends::is_friend(std::string_view name)
@@ -148,75 +111,41 @@ bool friends::is_friend(const maps::Entity& entity)
 	return !name.empty() && is_friend(name);
 }
 
-void friends::add(std::string_view name)
-{
-	std::lock_guard guard(configs::cloud::changes);
-	const std::string display = trim(std::string(name));
-	if (display.empty())
-		return;
-
-	std::filesystem::path path;
-	std::vector<std::string> snapshot;
-	{
-		std::lock_guard lock(state.mutex);
-		if (state.profile_path.empty()) return;
-		state.names[normalize(display)] = display;
-		state.status = display + " added as friend";
-		path = state.profile_path;
-		snapshot = sorted_names_locked();
-	}
-	persist_friends(path, snapshot);
+namespace {
+    enum class change { add, remove, toggle };
+    void change_friend(std::string_view name, change mode)
+    {
+        const auto display=trim(std::string(name));
+        if(display.empty()) return;
+        std::lock_guard lock(state.mutex);
+        auto next=state.names;
+        const auto key=normalize(display);
+        const bool removing=mode==change::remove || (mode==change::toggle && next.contains(key));
+        if(removing) next.erase(key);
+        else next[key]=display;
+        if(next==state.names) return;
+        state.status="Saving friends...";
+        if(!configs::cloud::enqueue([next=std::move(next),display,removing] {
+            std::string array="[";
+            for(const auto& [_,entry]:next) {
+                if(array.size()>1) array+=',';
+                array+='"'+modules::config_json::escape(entry)+'"';
+            }
+            try {
+                configs::cloud::commit_friends(array+"]");
+                std::lock_guard guard(state.mutex);
+                state.status=display+(removing?" removed":" added");
+            } catch(...) {
+                std::lock_guard guard(state.mutex);
+                state.status="Not saved. Check connection and refresh.";
+                throw;
+            }
+        })) state.status="Cloud busy - please retry";
+    }
 }
-
-void friends::remove(std::string_view name)
-{
-	std::lock_guard guard(configs::cloud::changes);
-	const std::string display = trim(std::string(name));
-	if (display.empty())
-		return;
-
-	std::filesystem::path path;
-	std::vector<std::string> snapshot;
-	bool removed = false;
-	{
-		std::lock_guard lock(state.mutex);
-		if (state.profile_path.empty()) return;
-		if (state.names.erase(normalize(display)) > 0)
-		{
-			state.status = display + " removed from friends";
-			path = state.profile_path;
-			snapshot = sorted_names_locked();
-			removed = true;
-		}
-	}
-	if (removed) persist_friends(path, snapshot);
-}
-
-void friends::toggle(std::string_view name)
-{
-	std::lock_guard guard(configs::cloud::changes);
-	const std::string display = trim(std::string(name));
-	if (display.empty())
-		return;
-
-	std::filesystem::path path;
-	std::vector<std::string> snapshot;
-	{
-		std::lock_guard lock(state.mutex);
-		if (state.profile_path.empty()) return;
-		const std::string key = normalize(display);
-		if (state.names.erase(key) > 0)
-			state.status = display + " removed from friends";
-		else
-		{
-			state.names[key] = display;
-			state.status = display + " added as friend";
-		}
-		path = state.profile_path;
-		snapshot = sorted_names_locked();
-	}
-	persist_friends(path, snapshot);
-}
+void friends::add(std::string_view name) { change_friend(name,change::add); }
+void friends::remove(std::string_view name) { change_friend(name,change::remove); }
+void friends::toggle(std::string_view name) { change_friend(name,change::toggle); }
 
 std::vector<friends::server_player> friends::server_players_snapshot()
 {

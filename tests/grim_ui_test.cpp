@@ -152,12 +152,6 @@ namespace {
             list->DC.CursorStartPos.y + 24.f + index * 40.f + 18.f});
     }
 }
-bool initialize_saved(const std::filesystem::path& path)
-{
-    { std::ofstream marker(path.string() + ".consent", std::ios::binary); marker << "accepted\n"; }
-    return configs::keybind_profile::initialize(path);
-}
-
 int main(int argc, char** argv)
 {
     std::signal(SIGABRT, [](int) {
@@ -195,42 +189,14 @@ int main(int argc, char** argv)
     }
     assert(argc > 2);
     const auto profile_path = std::filesystem::path(argv[2]);
-    // No binding is read or written without an explicit decision.
-    const auto consent_test_path = profile_path.parent_path() / "consent-test.json";
-    using configs::keybind_profile::consent;
-    assert(configs::keybind_profile::initialize(consent_test_path));
-    assert(configs::keybind_profile::storage_consent() == consent::pending);
-    entries[0]->set_keybind(65);
-    assert(configs::keybind_profile::flush(true) && !std::filesystem::exists(consent_test_path));
-    assert(configs::keybind_profile::set_storage_consent(true));
-    assert(std::filesystem::exists(consent_test_path));
-    entries[0]->set_keybind(0);
-    assert(configs::keybind_profile::initialize(consent_test_path));
-    assert(configs::keybind_profile::storage_consent() == consent::accepted && entries[0]->get_keybind() == 65);
-    assert(configs::keybind_profile::set_storage_consent(false));
-    assert(entries[0]->get_keybind() == 65 && !std::filesystem::exists(consent_test_path));
-    entries[0]->set_keybind(66);
-    assert(configs::keybind_profile::flush(true) && !std::filesystem::exists(consent_test_path));
-    assert(configs::keybind_profile::initialize(consent_test_path));
-    assert(configs::keybind_profile::storage_consent() == consent::declined);
-    // A pre-consent profile is preserved until the user decides, never loaded.
-    std::filesystem::remove(consent_test_path.string() + ".consent");
-    { std::ofstream legacy(consent_test_path); legacy << modules::export_keybind_config(); }
-    entries[0]->set_keybind(0);
-    assert(configs::keybind_profile::initialize(consent_test_path));
-    assert(entries[0]->get_keybind() == 0 && configs::keybind_profile::storage_consent() == consent::pending);
-    assert(configs::keybind_profile::set_storage_consent(true));
-    assert(entries[0]->get_keybind() == 66);
-    assert(configs::keybind_profile::set_storage_consent(false));
-    assert(!std::filesystem::exists(consent_test_path));
-    assert(initialize_saved(profile_path));
-    // Save and reopen a real local file using production config parsing. Only
-    // bindings may change; startup loading must not enable gameplay modules.
     entries[0]->set_keybind(platform::keys::num_enter);
-    assert(configs::keybind_profile::flush(true) && std::filesystem::exists(profile_path));
+    gui::menu_key = 46;
+    const auto cloud_keys = configs::keybind_profile::capture();
     entries[0]->set_keybind(0); entries[0]->enabled = true;
-    assert(initialize_saved(profile_path));
-    assert(entries[0]->get_keybind() == platform::keys::num_enter && entries[0]->enabled);
+    gui::menu_key = 45;
+    assert(configs::keybind_profile::apply(cloud_keys));
+    assert(entries[0]->get_keybind() == platform::keys::num_enter && entries[0]->enabled && gui::menu_key==46);
+    gui::menu_key=45;
     const auto saved_bindings = modules::export_keybind_config();
     std::string import_message;
     for (const char* invalid : {
@@ -268,37 +234,8 @@ int main(int argc, char** argv)
         assert(gui::keybinds_model::filtered("friends fixture", "").empty());
         entries.resize(previous_size);
     }
-    assert(configs::keybind_profile::flush(true));
     entries.pop_back(); entries.pop_back();
-    // A failing path must be reported, not counted as a successful save.
-    const auto blocked = profile_path.parent_path() / "blocked";
-    { std::ofstream file(blocked); file << "not a directory"; }
-    assert(!initialize_saved(blocked / "keybinds.json"));
-    entries[0]->set_keybind('A');
-    assert(!configs::keybind_profile::flush(true) && !configs::keybind_profile::healthy());
-    // Invalid existing profiles must neither partially apply nor be silently
-    // overwritten on a frame with no user edits.
-    const auto corrupt = profile_path.parent_path() / "corrupt.json";
-    const std::string broken = R"({"modules":[{"id":"click_aim_assist","keybind":66},{"id":"triggerbot","keybind":256}]})";
-    { std::ofstream file(corrupt); file << broken; }
-    const auto before_corrupt = modules::export_keybind_config();
-    assert(!initialize_saved(corrupt));
-    assert(modules::export_keybind_config() == before_corrupt);
-    assert(!configs::keybind_profile::flush(true));
-    { std::ifstream file(corrupt); assert(std::string((std::istreambuf_iterator<char>(file)),{}) == broken); }
-    // A destination directory causes atomic replacement to fail. Its contents
-    // must survive, and the temporary file must not be left behind.
-    const auto directory_target = profile_path.parent_path() / "directory.json";
-    std::filesystem::create_directory(directory_target);
-    { std::ofstream file(directory_target / "keep"); file << "keep"; }
-    assert(!initialize_saved(directory_target));
-    entries[0]->set_keybind('B');
-    assert(!configs::keybind_profile::flush(true));
-    assert(std::filesystem::exists(directory_target / "keep"));
-    assert(!std::filesystem::exists(directory_target.string() + ".tmp"));
-    assert(initialize_saved(profile_path));
-    entries[0]->set_keybind(0); entries[0]->enabled = false;
-    assert(configs::keybind_profile::flush(true));
+    entries[0]->set_keybind(0); entries[0]->enabled=false;
     frame(3);
     modules::module movement("movement fixture", "Movement"), player("player fixture", "Player"),
         visual("visual fixture", "Visual"), utility("utility fixture", "World");
@@ -372,7 +309,7 @@ int main(int argc, char** argv)
     assert(entries[0]->get_keybind() == platform::keys::num_enter && entries[1]->get_keybind() == 0x75);
     io.AddMousePosEvent(-100,-100); frame(2);
     capture(capture_dir,"keybinds-assignment");
-    assert(initialize_saved(profile_path));
+    assert(configs::keybind_profile::apply(configs::keybind_profile::capture()));
     assert(entries[0]->get_keybind() == platform::keys::num_enter);
     // The visually unified category control must open from either its label
     // or arrow, and Escape must dismiss the popup without closing the menu.
@@ -447,19 +384,7 @@ int main(int argc, char** argv)
     entries.pop_back();
     gui::grim::reset_runtime_state(); gui::reset_widget_runtime_state();
     assert(!state.selected && !state.reveal && state.catalogue.empty());
-    // The actual consent modal appears for an undecided user, and the saved
-    // refusal prevents another prompt on subsequent starts.
-    const auto prompt_path = profile_path.parent_path() / "prompt.json";
-    assert(configs::keybind_profile::initialize(prompt_path));
-    gui::should_unload = false; gui::draw = true;
-    frame(3);
-    const auto* prompt = active_window("Save keybinds locally?");
-    assert(prompt->Flags & ImGuiWindowFlags_Modal);
-    assert(!std::filesystem::exists(prompt_path));
-    assert(configs::keybind_profile::set_storage_consent(false));
-    ImGui::ClosePopupToLevel(0, true);
-    assert(configs::keybind_profile::initialize(prompt_path));
-    frame(3);
+    assert(!std::filesystem::exists(profile_path));
     for (const auto* window : GImGui->Windows)
         assert(!window->Active || !std::strstr(window->Name, "Save keybinds locally?"));
     ImGui::DestroyContext();

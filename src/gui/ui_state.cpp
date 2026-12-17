@@ -173,9 +173,6 @@ void gui::ui_state::load_preferences()
     if (read_integer(source, "theme", theme))
         gui::active_theme = std::clamp(theme, 0, gui::theme::count - 1);
 
-    int saved_menu_key = VK_INSERT;
-    if (read_integer(source, "menu_key", saved_menu_key) && platform::keys::menu_key_allowed(saved_menu_key))
-        gui::menu_key = saved_menu_key;
 
     state.layout = static_cast<layout_mode>(layout);
     state.energy = static_cast<energy_quality>(energy);
@@ -227,7 +224,6 @@ void gui::ui_state::flush_preferences(bool force, bool interacting)
             << "  \"layout\": " << static_cast<int>(state.layout) << ",\n"
             << "  \"energy\": " << static_cast<int>(state.energy) << ",\n"
             << "  \"theme\": " << gui::active_theme << ",\n"
-            << "  \"menu_key\": " << (platform::keys::menu_key_allowed(gui::menu_key) ? gui::menu_key : VK_INSERT) << ",\n"
             << "  \"reduce_motion\": " << (state.reduce_motion ? "true" : "false") << ",\n"
             << "  \"show_profiler\": " << (state.show_profiler ? "true" : "false") << ",\n"
             << "  \"has_geometry\": " << (state.has_geometry ? "true" : "false") << ",\n"

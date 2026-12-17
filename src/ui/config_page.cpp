@@ -604,10 +604,6 @@ namespace gui::config_page
                 if (!secret.empty()) ImGui::SetClipboardText(secret.c_str());
             }
             ImGui::TextDisabled("Keep this private. Anyone with it can edit your account.");
-            if (sync.conflict) {
-                if (ImGui::Button("Keep device friends")) cloud::request(task::keep_local);
-                if (ImGui::Button("Keep cloud friends")) cloud::request(task::use_cloud);
-            }
             ImGui::Separator();
             if (state.editing) {
                 ImGui::Text("Saved profile: %s",state.name);
@@ -625,7 +621,7 @@ namespace gui::config_page
                 std::fill_n(code,sizeof code,0);
             }
             ImGui::TextDisabled("Save your current recovery code before switching.");
-            if (ImGui::Button("Switch cloud account and restore friends")) {
+            if (ImGui::Button("Restore profiles, friends and keybinds")) {
                 cloud::request(task::restore,code);
                 std::fill_n(code,sizeof code,0);
             }

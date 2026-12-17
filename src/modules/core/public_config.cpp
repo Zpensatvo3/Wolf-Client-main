@@ -177,7 +177,7 @@ bool modules::apply_keybind_config(const std::string& payload, std::string& mess
     const auto document = config_json::parse(payload);
     const auto* list = document && document->type == kind::object ? document->find("modules") : nullptr;
     if (!list || list->type != kind::array || list->items.size() > 128) {
-        message = "Invalid local keybind profile."; return false;
+        message = "Invalid keybind profile."; return false;
     }
     std::set<std::string> seen;
     std::vector<std::pair<module*, int>> pending;
@@ -202,6 +202,6 @@ bool modules::apply_keybind_config(const std::string& payload, std::string& mess
     if (selected) if (auto* target = find_module_by_id("click_aim_assist"))
         pending.emplace_back(target, platform::keys::binding_allowed(*selected->find("keybind")->integer()) ? *selected->find("keybind")->integer() : 0);
     for (const auto& [target, value] : pending) target->set_keybind(value);
-    message = "Local keybinds loaded.";
+    message = "Keybinds loaded.";
     return true;
 }

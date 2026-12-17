@@ -1,9 +1,10 @@
 # OneStep Sync
 
-Saved configs live only in OneStep Cloud. The client fetches them into memory
+Saved configs, friends and shortcuts live only in OneStep Cloud. The client fetches them into memory
 on launch, then checks for updates every 30 seconds. Save, delete and import
-require server confirmation. Only friends and consented keybinds use the local
-profile file; keybinds are never synced. Friends can still be edited offline.
+require server confirmation. Only account credentials and UI preferences are stored locally.
+Keybind edits retry in memory during the session. Profiles shared by code
+never include the private friends list or assigned shortcuts.
 Do not run older clients against this account: they can recreate disk copies.
 
 - Copy recovery code once and store it privately. This 64-character code gives
@@ -14,9 +15,8 @@ Do not run older clients against this account: they can recreate disk copies.
   the current Windows user. It sends SHA256("OneStep:access:v1:" + seed) over
   HTTPS. The Worker uses a hash of that bearer capability as the D1 row key.
   Data is not end-to-end encrypted. Do not log credentials or commit profile data.
-- Restore switches the active account and replaces the cached friends list.
-  Keep the old recovery code before switching. A friends conflict requires a
-  choice between the device and server lists. Stale config writes are rejected.
+- Restore switches the active account and replaces friends and shortcuts.
+  Keep the old recovery code before switching. Stale config writes are rejected.
   Use one instance per Windows profile.
 - Select a saved profile, then Cloud > Make public by code. Anyone with the
   32-character code can read the saved name, description and module settings.

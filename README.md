@@ -42,7 +42,7 @@ Etkileşimli sürüm ve mod seçimi için kök dizindeki **`Build.cmd`** dosyas�
 
 ## Config ve keybind profilleri
 
-- **OneStep Cloud:** Configler yalnızca bulutta saklanır. Arkadaş listesi ve izin verilen tuş atamaları cihazda kalır. [Bulut kullanımı](cloud/README.md)
+- **OneStep Cloud:** Configler, arkadaş listesi ve tuş atamaları yalnızca özel bulut hesabında saklanır. [Bulut kullanımı](cloud/README.md)
 - **ClickGUI varsayılan tuşu:** `Insert`.
 
 ## Doğrulama
