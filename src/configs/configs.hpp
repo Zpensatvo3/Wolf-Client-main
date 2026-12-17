@@ -3,7 +3,6 @@
 #include <string>
 #include <cstdint>
 #include <vector>
-#include <filesystem>
 
 namespace configs
 {
@@ -29,7 +28,10 @@ namespace configs
 		std::uint64_t revision = 0; // Completed requests, not frame or queue updates.
 	};
 
-	void initialize(const std::filesystem::path& directory = {});
+	void initialize();
+	void accept_cloud(const std::string& array);
+	void import_shared(const std::string& name, const std::string& description,
+		const std::string& payload, int module_count);
 	void shutdown();
 	snapshot get_snapshot();
 	void refresh();

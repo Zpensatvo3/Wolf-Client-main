@@ -42,7 +42,7 @@ Etkileşimli sürüm ve mod seçimi için kök dizindeki **`Build.cmd`** dosyas�
 
 ## Config ve keybind profilleri
 
-- **Ortak yerel profil:** Config profilleri (`configs`), arkadaş listesi (`friends`) ve kullanıcı onaylı keybind profilleri (`keybinds`) tek `%LOCALAPPDATA%/onestep/profile.json` dosyasında saklanır (keybind onayı `.consent` dosyasında tutulur; config bölümleri keybind içermez).
+- **OneStep Cloud:** Configler yalnızca bulutta saklanır. Arkadaş listesi ve izin verilen tuş atamaları cihazda kalır. [Bulut kullanımı](cloud/README.md)
 - **ClickGUI varsayılan tuşu:** `Insert`.
 
 ## Doğrulama

@@ -1,5 +1,6 @@
 #pragma once
 #include <mutex>
+#include <functional>
 #include <string>
 
 namespace configs::cloud {
@@ -13,6 +14,8 @@ namespace configs::cloud {
     };
     void start();
     void stop();
+    bool enqueue(std::function<void()> operation);
+    void commit(const std::string& configs);
     void request(action task, std::string code = {}, int id = 0);
     view snapshot();
     std::string recovery_code();

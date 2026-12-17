@@ -18,5 +18,5 @@ OneStep kataloğu toplam **65 modül** içerir. Tam kayıt listesi ve kararlı k
 - Combat, utility ve visual ayarları kilitli snapshot depoları kullanır; HUD ve ArrayList tercihleri render katmanındadır.
 - `Friends Manager`, `Click GUI`, `Self Destruct`, `Full Bright`, `No Jump Delay` ve `Fast Stop` modüle özel config alanı taşımaz.
 - Public config kökü `modules` dizisidir (`id`, `enabled`, `keybind`, `settings`). Sınırlar: **96 KB**, en fazla **128 modül**, JSON derinliği **32**.
-- Config profilleri, arkadaş listesi ve kullanıcı onaylı keybind'ler tek `%LOCALAPPDATA%/onestep/profile.json` dosyasında ayrı bölümler halinde saklanır; config bölümü keybind içermez.
+- Configler yalnızca bulutta saklanır. `%LOCALAPPDATA%/onestep/profile.json` arkadaş önbelleği ve onaylı tuş atamaları içindir.
 - Arayüz yerleşimi için [GrimUI ve Keybinds](../architecture/grim-ui.md), Java I/O sınırları için [Hibrit Java Köprüleri](../architecture/hybrid-bridges.md) belgelerine bak.

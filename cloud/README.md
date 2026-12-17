@@ -1,11 +1,10 @@
 # OneStep Sync
 
-The Windows client automatically syncs the friends and configs sections of
-%LOCALAPPDATA%\onestep\profile.json to onestep-sync. Other profile sections stay
-on the machine. Private configs still contain the saved author name. The first
-successful sync uploads existing profiles, not just new edits. The local file
-remains the offline cache. Sync starts at launch and repeats after 30 seconds;
-use Configs > Cloud > Sync now before closing if you need changes on another PC.
+Saved configs live only in OneStep Cloud. The client fetches them into memory
+on launch, then checks for updates every 30 seconds. Save, delete and import
+require server confirmation. Only friends and consented keybinds use the local
+profile file; keybinds are never synced. Friends can still be edited offline.
+Do not run older clients against this account: they can recreate disk copies.
 
 - Copy recovery code once and store it privately. This 64-character code gives
   full read/write access, is reusable, and is not a public sharing code. Clear
@@ -15,16 +14,15 @@ use Configs > Cloud > Sync now before closing if you need changes on another PC.
   the current Windows user. It sends SHA256("OneStep:access:v1:" + seed) over
   HTTPS. The Worker uses a hash of that bearer capability as the D1 row key.
   Data is not end-to-end encrypted. Do not log credentials or commit profile data.
-- Restore replaces local friends and saved profiles, not active game settings.
-  Local rollback files profile.json.before-sync and sync.dpapi.before-restore
-  are single-generation backups. Copy them elsewhere before another restore.
-- A revision conflict pauses automatic overwrites. Choose which entire copy
-  to keep in Cloud; there is no per-item merge. Use one instance per Windows profile.
+- Restore switches the active account and replaces the cached friends list.
+  Keep the old recovery code before switching. A friends conflict requires a
+  choice between the device and server lists. Stale config writes are rejected.
+  Use one instance per Windows profile.
 - Select a saved profile, then Cloud > Make public by code. Anyone with the
   32-character code can read the saved name, description and module settings.
   Review settings for private strings. Revoke blocks future reads, not past copies.
   Editing or deleting the profile invalidates its link on successful sync.
-  Imported profiles are saved locally and must be explicitly loaded.
+  Imported profiles are saved privately in the cloud and must be explicitly loaded.
 
 ## Verification
 

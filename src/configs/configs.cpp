@@ -1,6 +1,6 @@
 #include "configs.hpp"
 #include "cloud.hpp"
-#include "local_profile_store.hpp"
+
 #include "../modules/core/config_json.hpp"
 #include <algorithm>
 #include <chrono>
@@ -14,7 +14,7 @@
 namespace
 {
     namespace json = modules::config_json;
-    namespace store = configs::local_profile_store;
+
 
     struct stored_entry
     {
@@ -23,7 +23,7 @@ namespace
     };
 
     std::mutex state_mutex;
-    std::filesystem::path profile_path;
+    std::vector<stored_entry> library;
     configs::snapshot state;
     std::string pending_payload, pending_name;
     bool running = false;
@@ -61,119 +61,55 @@ namespace
         return array;
     }
 
-    std::vector<stored_entry> load_stored_entries()
+
+    void replace_library(std::vector<stored_entry> entries)
     {
-        std::optional<std::string> raw_section;
-        std::string error;
-        if (!store::read_section(profile_path, "configs", raw_section, error))
-            throw std::runtime_error(error);
-        if (!raw_section) return {};
-
-        const auto parsed = json::parse(*raw_section, store::maximum_bytes);
-        if (!parsed || parsed->type != json::kind::array)
-            throw std::runtime_error("Invalid local configs section.");
-
-        std::vector<stored_entry> entries;
-        bool sanitized = false;
-        for (const auto& item : parsed->items)
-        {
-            if (item.type != json::kind::object) throw std::runtime_error("A local profile contains invalid JSON.");
-            const auto original_payload = field(item, "payload");
-            const auto clean_payload = json::without_keybinds(original_payload);
-            if (!clean_payload) throw std::runtime_error("Invalid profile payload.");
-            if (*clean_payload != original_payload) sanitized = true;
-
-            const auto* id = item.find("id");
-            const auto number = id ? id->integer() : std::nullopt;
-            if (!number || *number <= 0) throw std::runtime_error("Invalid profile ID.");
-
-            stored_entry entry;
-            entry.info.id = *number;
-            entry.info.name = field(item, "name");
-            entry.info.description = field(item, "description");
-            entry.info.author_name = field(item, "author_name");
-            entry.info.created_at = field(item, "created_at");
-            entry.info.updated_at = field(item, "updated_at");
-            const auto* count = item.find("module_count");
-            entry.info.module_count = count ? count->integer().value_or(0) : 0;
-            entry.info.mine = true;
-            entry.payload = *clean_payload;
-            entries.push_back(std::move(entry));
-        }
-
-        if (sanitized)
-        {
-            if (!store::update_section(profile_path, "configs", serialize_entries(entries), error))
-                throw std::runtime_error(error);
-        }
-        return entries;
+        std::lock_guard lock(state_mutex);
+        state.entries.clear();
+        for (const auto& entry : entries) state.entries.push_back(entry.info);
+        library = std::move(entries);
     }
 
-    void refresh_entries()
+    void complete(bool success, std::string status)
     {
-        auto stored = load_stored_entries();
-        std::vector<configs::public_config> entries;
-        entries.reserve(stored.size());
-        for (auto& entry : stored) entries.push_back(std::move(entry.info));
-        state.entries = std::move(entries);
+        std::lock_guard lock(state_mutex);
+        state.success = success;
+        state.status = std::move(status);
+        state.busy = false;
+        ++state.revision;
     }
 
     template<class Work> void operation(Work work)
     {
-        std::lock_guard guard(configs::cloud::changes);
-        std::lock_guard lock(state_mutex);
-        if (!running) return;
-        try { work(); state.success = true; }
-        catch (const std::exception& error) { state.status = error.what(); state.success = false; }
-        state.busy = false;
-        ++state.revision;
+        {
+            std::lock_guard lock(state_mutex);
+            if (!running || state.busy) return;
+            state.busy = true;
+        }
+        if (!configs::cloud::enqueue([work] {
+            try { complete(true, work()); }
+            catch (const std::exception& e) { complete(false, e.what()); }
+            catch (...) { complete(false, "Cloud request failed"); }
+        })) complete(false, "Cloud busy - please retry");
     }
-}
 
-void configs::initialize(const std::filesystem::path& location)
-{
-    std::lock_guard lock(state_mutex);
-    state = {};
-    pending_payload.clear(); pending_name.clear();
-    profile_path = store::resolve_path(location);
-    running = true;
-    try
+    void commit_library(std::vector<stored_entry> entries)
     {
-        if (profile_path.empty())
-            throw std::runtime_error("LOCALAPPDATA is unavailable; local profiles cannot be opened.");
-        if (!location.empty() && location.extension() != ".json")
-            std::filesystem::create_directories(location);
-        else if (!profile_path.parent_path().empty())
-            std::filesystem::create_directories(profile_path.parent_path());
-        refresh_entries();
-        state.status = "Local profiles ready.";
+        configs::cloud::commit(serialize_entries(entries));
+        replace_library(std::move(entries));
     }
-    catch (const std::exception& error) { running = false; state.success = false; state.status = error.what(); }
-    ++state.revision;
-}
 
-void configs::shutdown()
-{
-    std::lock_guard lock(state_mutex);
-    running = false;
-    pending_payload.clear(); pending_name.clear();
-}
-
-configs::snapshot configs::get_snapshot() { std::lock_guard lock(state_mutex); return state; }
-void configs::refresh() { operation([] { refresh_entries(); state.status = "Local profiles refreshed."; }); }
-
-void configs::publish(int id, const std::string& name, const std::string& description,
-    const std::string& author_name, const std::string& payload, int module_count)
-{
-    operation([&] {
+    void save_profile(int id, const std::string& name, const std::string& description,
+        const std::string& author_name, const std::string& payload, int module_count)
+    {
         const auto parsed = json::parse(payload);
         const auto clean_payload = json::without_keybinds(payload);
         const auto* list = parsed ? parsed->find("modules") : nullptr;
         if (!clean_payload || !list || list->type != json::kind::array || name.empty() || name.size() > 128 ||
             description.size() > 4096 || author_name.size() > 128 || module_count < 0 || module_count > 128)
-            throw std::runtime_error("Invalid local profile.");
+            throw std::runtime_error("Invalid cloud profile.");
 
-        auto stored = load_stored_entries();
+        auto stored = library;
         std::string created;
         std::size_t target_index = stored.size();
         if (id > 0)
@@ -219,30 +155,93 @@ void configs::publish(int id, const std::string& name, const std::string& descri
         if (target_index < stored.size()) stored[target_index] = std::move(updated);
         else stored.push_back(std::move(updated));
 
-        std::string error;
-        if (!store::update_section(profile_path, "configs", serialize_entries(stored), error))
-            throw std::runtime_error(error);
-        refresh_entries();
-        state.status = "Local profile saved.";
+
+        commit_library(std::move(stored));
+    }
+}
+
+void configs::accept_cloud(const std::string& array)
+{
+    const auto parsed = json::parse(array, 512 * 1024);
+    if (!parsed || parsed->type != json::kind::array) throw std::runtime_error("Invalid cloud profiles");
+    std::vector<stored_entry> entries;
+    for (const auto& item : parsed->items)
+    {
+        if (item.type != json::kind::object) throw std::runtime_error("A cloud profile contains invalid JSON.");
+        const auto original_payload = field(item, "payload");
+        const auto clean_payload = json::without_keybinds(original_payload);
+        if (!clean_payload) throw std::runtime_error("Invalid profile payload.");
+
+
+        const auto* id = item.find("id");
+        const auto number = id ? id->integer() : std::nullopt;
+        if (!number || *number <= 0) throw std::runtime_error("Invalid profile ID.");
+
+        stored_entry entry;
+        entry.info.id = *number;
+        entry.info.name = field(item, "name");
+        entry.info.description = field(item, "description");
+        entry.info.author_name = field(item, "author_name");
+        entry.info.created_at = field(item, "created_at");
+        entry.info.updated_at = field(item, "updated_at");
+        const auto* count = item.find("module_count");
+        entry.info.module_count = count ? count->integer().value_or(0) : 0;
+        entry.info.mine = true;
+        entry.payload = *clean_payload;
+        entries.push_back(std::move(entry));
+    }
+
+    replace_library(std::move(entries));
+}
+
+void configs::initialize()
+{
+    std::lock_guard lock(state_mutex);
+    state = {};
+    running = true;
+    library.clear();
+}
+
+void configs::shutdown()
+{
+    std::lock_guard lock(state_mutex);
+    running = false;
+    library.clear(); state.entries.clear();
+    pending_payload.clear(); pending_name.clear();
+}
+
+configs::snapshot configs::get_snapshot() { std::lock_guard lock(state_mutex); return state; }
+void configs::refresh() { cloud::request(cloud::action::sync); }
+
+void configs::import_shared(const std::string& name, const std::string& description,
+    const std::string& payload, int count)
+{
+    save_profile(0,name,description,"Shared",payload,count);
+}
+
+void configs::publish(int id, const std::string& name, const std::string& description,
+    const std::string& author_name, const std::string& payload, int module_count)
+{
+    operation([=] {
+        save_profile(id,name,description,author_name,payload,module_count);
+        return "Cloud profile saved.";
     });
 }
 
 void configs::load(int id)
 {
-    operation([&] {
-        pending_payload.clear(); pending_name.clear();
-        if (id <= 0) throw std::runtime_error("Invalid profile ID.");
-        const auto stored = load_stored_entries();
-        for (const auto& entry : stored)
-        {
+    {
+        std::lock_guard lock(state_mutex);
+        pending_name.clear();
+        pending_payload.clear();
+    }
+    operation([id] {
+        for (const auto& entry : library) {
             if (entry.info.id != id) continue;
-            const auto parsed = json::parse(entry.payload);
-            const auto* list = parsed ? parsed->find("modules") : nullptr;
-            if (!list || list->type != json::kind::array) throw std::runtime_error("Invalid profile payload.");
+            std::lock_guard lock(state_mutex);
             pending_name = entry.info.name;
             pending_payload = entry.payload;
-            state.status = "Local profile loaded.";
-            return;
+            return "Cloud profile loaded.";
         }
         throw std::runtime_error("Profile not found.");
     });
@@ -250,19 +249,13 @@ void configs::load(int id)
 
 void configs::remove(int id)
 {
-    operation([&] {
-        if (id <= 0) throw std::runtime_error("Invalid profile ID.");
-        auto stored = load_stored_entries();
+    operation([id] {
+        auto stored = library;
         const auto before = stored.size();
-        stored.erase(std::remove_if(stored.begin(), stored.end(),
-            [id](const stored_entry& entry) { return entry.info.id == id; }), stored.end());
-        if (stored.size() == before) throw std::runtime_error("Profile not found.");
-
-        std::string error;
-        if (!store::update_section(profile_path, "configs", serialize_entries(stored), error))
-            throw std::runtime_error(error);
-        refresh_entries();
-        state.status = "Local profile deleted.";
+        std::erase_if(stored,[id](const auto& e){return e.info.id==id;});
+        if (stored.size()==before) throw std::runtime_error("Profile not found.");
+        commit_library(std::move(stored));
+        return "Cloud profile deleted.";
     });
 }
 

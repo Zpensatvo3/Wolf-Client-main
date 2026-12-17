@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <thread>
+#include <utility>
 #include <stdexcept>
 #pragma comment(lib,"winhttp.lib")
 #pragma comment(lib,"crypt32.lib")
@@ -24,7 +25,10 @@ namespace store = local_profile_store;
 namespace json = modules::config_json;
 using namespace std::chrono_literals;
 using failure = std::runtime_error;
-const auto offline = "Offline - local copy kept";
+const auto offline = "Offline - cloud unavailable";
+std::function<void()> pending;
+std::string active_configs;
+int active_revision = 0;
 struct job { action task; std::string code; int id; };
 struct account { std::string seed, base; int rev = 0; };
 std::mutex control;
@@ -148,105 +152,90 @@ json::value parse(const std::string& str) {
     if (!doc) throw failure("Invalid sync data");
     return std::move(*doc);
 }
-std::string sections(const std::optional<json::value>& doc) {
-    auto raw=[&](const char* key) {
-        if (!doc || !doc->find(key)) return std::string("[]");
-        return std::string(field(*doc,key,json::kind::array).raw);
-    };
-    return "{\"friends\":"+raw("friends")+",\"configs\":"+raw("configs")+"}";
-}
-std::string local() {
+std::string local_friends() {
     std::lock_guard guard(changes);
-    std::lock_guard lock(store::io_mutex());
-    std::optional<std::string> storage;
-    std::optional<json::value> doc;
+    std::optional<std::string> names;
     std::string error;
-    if (!store::detail::read_object(store::default_path(),storage,doc,error)) throw failure(error);
-    if (!doc) return {};
-    return sections(doc);
+    if (!store::read_section(store::default_path(),"friends",names,error)) throw failure(error);
+    if (!names) return "[]";
+    const auto doc=parse(*names);
+    if (doc.type!=json::kind::array) throw failure("Invalid friends list");
+    return *names;
 }
-void install(const std::string& before,const std::string& body) {
-    const auto remote=parse(body);
-    for (auto& s:field(remote,"friends",json::kind::array).items)
-        if (s.type!=json::kind::string) throw failure("Invalid friends list");
-    for (auto& c:field(remote,"configs",json::kind::array).items) {
-        for (auto key:{"name","author_name","created_at","updated_at","description"}) field(c,key);
-        if (field(c,"id",json::kind::number).integer().value_or(0)<=0 ||
-            !json::without_keybinds(field(c,"payload").text)) throw failure("Invalid cloud config");
-    }
+
+void install_friends(const std::string& before,const std::string& names) {
+    const auto doc=parse(names);
+    if(doc.type!=json::kind::array) throw failure("Invalid cloud friends");
+    for (const auto& item:doc.items)
+        if (item.type!=json::kind::string) throw failure("Invalid friend name");
     std::lock_guard guard(changes);
+    if (local_friends()!=before) throw failure("Friends changed - retry sync");
+    if (before==names) return;
+    std::string error;
     const auto path=store::default_path();
-    {
-        std::lock_guard lock(store::io_mutex());
-        std::optional<std::string> storage;
-        std::optional<json::value> doc;
-        std::string error;
-        if (!store::detail::read_object(path,storage,doc,error)) throw failure(error);
-        if ((doc ? sections(doc) : std::string{})!=before) throw failure("Local edits detected - retry sync");
-        std::string out=sections(remote);
-        out.pop_back();
-        if (doc) {
-            for (const auto& [k,v]:doc->members) {
-                if (k=="friends" || k=="configs") continue;
-                out+=",\""+json::escape(k)+"\":"+std::string(v.raw);
-            }
-            auto backup=path;
-            backup+=L".before-sync";
-            if (!store::detail::write_atomic(backup,*storage,error)) throw failure(error);
-        }
-        out+='}';
-        if (!json::parse(out,store::maximum_bytes) || !store::detail::write_atomic(path,out,error))
-            throw failure("Cannot install remote profile - local copy kept");
-    }
+    if (!store::update_section(path,"friends",names,error)) throw failure(error);
     friends::initialize(path);
-    configs::refresh();
-    std::lock_guard lock(control);
-    ++ui.generation;
-    ui.share_code.clear();
+}
+
+std::string body_for(const std::string& names,const std::string& profiles) {
+    return "{\"friends\":"+names+",\"configs\":"+profiles+"}";
 }
 void conflict() {
     std::lock_guard lock(control);
     ui.conflict=true;
-    throw failure("Conflict - choose which copy to keep");
+    throw failure("Friends conflict - choose which list to keep");
+}
+void put(account& a,const std::string& names,const std::string& profiles) {
+    auto r=http(a,L"PUT",L"/v1/profile",body_for(names,profiles));
+    if (r.status==409) throw failure("Cloud changed - refresh before saving");
+    if (r.status!=200) throw failure(offline);
+    a.rev=field(parse(r.data),"revision",json::kind::number).integer().value_or(0);
+    if (!a.rev) throw failure("Invalid cloud revision");
+    a.base=digest(names);
+    save(a);
 }
 void sync(account& a,action task) {
     const bool restore=task==action::restore;
-    const auto before=local();
-    const std::string body=before.empty()?"{\"friends\":[],\"configs\":[]}":before;
-    const auto hash=digest(body);
+    const auto before=local_friends();
     auto remote=http(a,L"GET",L"/v1/profile");
-    int rev=0;
+    std::string profiles;
     if (remote.status==200) {
         const auto result=parse(remote.data);
-        rev=field(result,"revision",json::kind::number).integer().value_or(0);
-        const auto& other=field(result,"body").text;
+        int rev=field(result,"revision",json::kind::number).integer().value_or(0);
         if (rev<=0) throw failure("Invalid cloud revision");
-        if (other==body && !restore) {
-            if (a.base!=hash || a.rev!=rev) {
+        const auto& body=field(result,"body").text;
+        const auto doc=parse(body);
+        const std::string names(field(doc,"friends",json::kind::array).raw);
+        profiles=field(doc,"configs",json::kind::array).raw;
+        if (task==action::share && profiles!=active_configs)
+            throw failure("Cloud changed - refresh and select the profile again");
+        if (restore && std::filesystem::exists(identity_file()))
+            std::filesystem::copy_file(identity_file(),identity_file().wstring()+L".before-restore",
+                std::filesystem::copy_options::overwrite_existing);
+        const auto hash=digest(names);
+        if (restore || task==action::use_cloud || digest(before)==a.base ||
+            digest(body_for(before,profiles))==a.base || names==before) {
+            install_friends(before,names);
+            if (restore || a.rev!=rev || a.base!=hash) {
                 a.base=hash; a.rev=rev; save(a);
             }
-            return;
+        } else {
+            if (rev!=a.rev && hash!=a.base && task!=action::keep_local) conflict();
+            a.rev=rev;
+            put(a,before,profiles);
         }
-        if (restore || task==action::use_cloud || before.empty() || hash==a.base) {
-            if (task==action::share) throw failure("Cloud changed - sync and select the profile again");
-            if (restore && std::filesystem::exists(identity_file())) {
-                std::filesystem::copy_file(identity_file(),identity_file().wstring()+L".before-restore",
-                    std::filesystem::copy_options::overwrite_existing);
-            }
-            install(before,other);
-            a.base=digest(other); a.rev=rev; save(a); return;
-        }
-        if (rev!=a.rev && task!=action::keep_local) conflict();
-    } else if (remote.status!=404 || restore || a.rev || task==action::use_cloud)
-        throw failure("Cloud profile not found");
-    auto expected=a;
-    expected.rev=rev;
-    const auto put=http(expected,L"PUT",L"/v1/profile",body);
-    if (put.status==409) conflict();
-    if (put.status!=200) throw failure(offline);
-    a.rev=rev+1;
-    a.base=hash;
-    save(a);
+    } else if (remote.status==404 && !restore && !a.rev && task==action::sync) {
+        profiles="[]";
+        put(a,before,profiles);
+    } else throw failure("Cloud profile not found");
+    if (restore || profiles!=active_configs) {
+        configs::accept_cloud(profiles);
+        active_configs=profiles;
+        std::lock_guard lock(control);
+        ++ui.generation;
+        ui.share_code.clear();
+    }
+    active_revision=a.rev;
 }
 std::string run(const job& j) {
     if (j.task==action::import_code) {
@@ -254,11 +243,9 @@ std::string run(const job& j) {
         auto r=http({},L"GET",L"/v1/shared/"+std::wstring(j.code.begin(),j.code.end()));
         if (r.status!=200) throw failure("Share not found");
         const auto item=parse(r.data);
-        std::lock_guard guard(changes);
-        configs::publish(0,field(item,"name").text,field(item,"description").text,"Shared",
+        configs::import_shared(field(item,"name").text,field(item,"description").text,
             field(item,"payload").text,field(item,"module_count",json::kind::number).integer().value_or(-1));
-        if (!configs::get_snapshot().success) throw failure("Import failed");
-        return "Imported locally - not applied";
+        return "Imported to cloud - not applied";
     }
     if (j.task==action::restore && !code_ok(j.code,64)) throw failure("Expected 64 character recovery code");
     auto a=j.task==action::restore ? account{j.code,{},0} : load_account();
@@ -283,24 +270,48 @@ void loop() {
     while (!stopping) {
         job next{action::sync,{},0};
         if (queued) { next=std::move(*queued); queued.reset(); }
+        auto operation=std::exchange(pending,{});
         ui.busy=true;
         lock.unlock();
         std::string status;
-        try { status=run(next); }
+        try { if (operation) { operation(); status=configs::get_snapshot().status; } else status=run(next); }
         catch (const std::filesystem::filesystem_error&) { status="Cannot access local cloud files"; }
         catch (const failure& e) { status=e.what(); }
         catch (...) { status="Sync error - check profile"; }
         lock.lock();
         ui.status=std::move(status);
         ui.busy=false;
-        wake.wait_for(lock,30s,[]{return stopping || queued.has_value();});
+        wake.wait_for(lock,30s,[]{return stopping || queued.has_value() || pending;});
     }
 }
 }
 
+bool enqueue(std::function<void()> operation) {
+    std::lock_guard lock(control);
+    if (stopping || ui.busy || queued || pending) return false;
+    pending=std::move(operation);
+    ui.busy=true;
+    wake.notify_one();
+    return true;
+}
+void commit(const std::string& profiles) {
+    auto a=load_account();
+    if (!active_revision || a.rev!=active_revision)
+        throw failure("Refresh cloud profiles first");
+    // Both sections are protected by the same server-side revision.
+    const auto names=local_friends();
+    put(a,names,profiles);
+    active_revision=a.rev;
+    active_configs=profiles;
+    std::lock_guard lock(control);
+    ui.share_code.clear();
+}
 void start() {
     std::lock_guard lock(control);
     if (worker.joinable() || store::default_path().empty()) return;
+    active_configs.clear();
+    active_revision=0;
+    ui.busy=true;
     stopping=false;
     worker=std::thread(loop);
 }
@@ -309,6 +320,7 @@ void stop() {
         std::lock_guard lock(control);
         stopping=true;
         queued.reset();
+        pending={};
     }
     wake.notify_one();
     if (worker.joinable()) worker.join();

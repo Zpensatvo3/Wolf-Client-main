@@ -23,11 +23,10 @@ namespace gui::config_page
     {
         namespace ws = gui::workspace_style;
 
-        enum class operation { none, refresh, publish, load, remove };
+        enum class operation { none, publish, load, remove };
 
         struct page_state
         {
-            bool requested = false;
             bool focus_name = false;
             int selected = 0, editing = 0, deleting = 0, saving = 0, pending_id = 0;
             model::collection tab = model::collection::local;
@@ -250,7 +249,7 @@ namespace gui::config_page
                         wrapped(deleting ? "Delete profile?" : "Update profile?", ws::text_primary);
                     }
                     wrapped(state.confirm_name.c_str(), deleting ? ws::danger_col : accent());
-                    wrapped(deleting ? "Removes the profile and its public link on sync."
+                    wrapped(deleting ? "Deletes the cloud profile and its public link."
                         : "Overwrite this profile with your current active module settings?", ws::text_secondary);
                     ImGui::Dummy(ImVec2(0.f, 6.f));
 
@@ -343,7 +342,7 @@ namespace gui::config_page
 
                 ImGui::Dummy({0.f, 6.f});
                 label(ImGui::GetCursorScreenPos(), has_player
-                    ? "Private by default. Synced when online."
+                    ? "Cloud only. Private by default."
                     : "Join a world to save or update a profile.",
                     11.5f, has_player ? ws::text_muted : ws::danger_col, false, inner_w);
                 ImGui::Dummy({0.f, 22.f});
@@ -400,7 +399,6 @@ namespace gui::config_page
                 ImGui::BeginDisabled(library.busy || state.pending != operation::none);
                 if (icon_button("refresh", icon::refresh, "Refresh profiles"))
                 {
-                    track(operation::refresh, library);
                     configs::refresh();
                 }
                 ImGui::EndDisabled();
@@ -447,7 +445,7 @@ namespace gui::config_page
                         label(ImVec2(row_pos.x + 14.f, row_pos.y + 9.f), entry->name, 14.f,
                             active_row ? accent() : ws::text_primary, true, text_w);
 
-                        std::string sub = entry->author_name.empty() ? "Local" : entry->author_name;
+                        std::string sub = entry->author_name.empty() ? "Cloud" : entry->author_name;
                         if (entry->module_count > 0)
                             sub += "  /  " + std::to_string(entry->module_count) + " modules";
                         if (!entry->description.empty())
@@ -535,8 +533,9 @@ namespace gui::config_page
     void render(bool embedded)
     {
         ImGui::PushID("config_workspace");
+        auto library = configs::get_snapshot();
         std::string payload, loaded_name;
-        if (configs::consume_pending_payload(payload, loaded_name))
+        if (!library.busy && configs::consume_pending_payload(payload, loaded_name))
         {
             std::string result;
             const bool applied = modules::apply_public_config(payload, result, false);
@@ -544,14 +543,6 @@ namespace gui::config_page
             gui::push_workspace_toast(loaded_name + ": " + result, applied);
         }
 
-        auto library = configs::get_snapshot();
-        if (!state.requested && !library.busy)
-        {
-            track(operation::refresh, library);
-            configs::refresh();
-            state.requested = true;
-            library = configs::get_snapshot();
-        }
         if (state.pending != operation::none && library.revision > state.started_revision && !library.busy)
         {
             if (library.success)
@@ -573,7 +564,7 @@ namespace gui::config_page
             state.pending = operation::none;
         }
 
-        if (!embedded) gui::page_header("Configs", "Private cloud profiles with offline access");
+        if (!embedded) gui::page_header("Configs", "Private cloud profiles");
 
         typography::scoped_font workspace_font(font(), 14.f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f, 8.f));
@@ -590,6 +581,7 @@ namespace gui::config_page
         namespace cloud = configs::cloud;
         using task = cloud::action;
         const auto sync = cloud::snapshot();
+        library.busy = library.busy || sync.busy;
         static int generation = 0;
         if (generation != sync.generation) {
             generation = sync.generation;
@@ -613,8 +605,8 @@ namespace gui::config_page
             }
             ImGui::TextDisabled("Keep this private. Anyone with it can edit your account.");
             if (sync.conflict) {
-                if (ImGui::Button("Overwrite cloud with local")) cloud::request(task::keep_local);
-                if (ImGui::Button("Replace local with cloud")) cloud::request(task::use_cloud);
+                if (ImGui::Button("Keep device friends")) cloud::request(task::keep_local);
+                if (ImGui::Button("Keep cloud friends")) cloud::request(task::use_cloud);
             }
             ImGui::Separator();
             if (state.editing) {
@@ -633,7 +625,7 @@ namespace gui::config_page
                 std::fill_n(code,sizeof code,0);
             }
             ImGui::TextDisabled("Save your current recovery code before switching.");
-            if (ImGui::Button("Restore account and replace local profiles + friends")) {
+            if (ImGui::Button("Switch cloud account and restore friends")) {
                 cloud::request(task::restore,code);
                 std::fill_n(code,sizeof code,0);
             }
