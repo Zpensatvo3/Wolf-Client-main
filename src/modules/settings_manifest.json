@@ -1,0 +1,460 @@
+{
+  "version": 1,
+  "modules": [
+    {
+      "id": "friends_manager",
+      "owner": "src/modules/friends/friend_manager.hpp",
+      "model": null,
+      "ownership": "no_module_settings",
+      "panel": null
+    },
+    {
+      "id": "click_gui",
+      "owner": "src/modules/client/click_gui.hpp",
+      "model": null,
+      "ownership": "no_module_settings",
+      "panel": null
+    },
+    {
+      "id": "panic",
+      "owner": "src/modules/client/panic.hpp",
+      "model": null,
+      "ownership": "no_module_settings",
+      "panel": null
+    },
+    {
+      "id": "notifications",
+      "owner": "src/modules/client/notifications.hpp",
+      "model": "src/modules/client/settings/notifications_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/client/notifications.cpp"
+    },
+    {
+      "id": "anti_bot",
+      "owner": "src/modules/combat/anti_bot.hpp",
+      "model": "src/modules/combat/settings/anti_bot_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/combat/anti_bot.cpp"
+    },
+    {
+      "id": "nameprotect",
+      "owner": "src/modules/client/nameprotect.hpp",
+      "model": "src/modules/client/settings/nameprotect_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/client/nameprotect.cpp"
+    },
+    {
+      "id": "click_aim_assist",
+      "owner": "src/modules/combat/click_aim_assist.hpp",
+      "model": "src/modules/combat/click_aim_config.hpp",
+      "ownership": "existing_lock",
+      "panel": "src/modules/combat/click_aim_assist.cpp"
+    },
+    {
+      "id": "triggerbot",
+      "owner": "src/modules/combat/triggerbot.hpp",
+      "model": "src/modules/combat/trigger_config.hpp",
+      "ownership": "client_thread_config",
+      "panel": "src/modules/combat/triggerbot.cpp"
+    },
+    {
+      "id": "mace_swap",
+      "owner": "src/modules/combat/mace_swap.hpp",
+      "model": "src/modules/combat/settings/mace_swap_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/combat/mace_swap.cpp"
+    },
+    {
+      "id": "anchor_macro",
+      "owner": "src/modules/combat/anchor_macro.hpp",
+      "model": "src/modules/combat/settings/anchor_macro_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/combat/anchor_macro.cpp"
+    },
+    {
+      "id": "safe_anchor",
+      "owner": "src/modules/combat/safe_anchor.hpp",
+      "model": "src/modules/combat/anchor_config.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/combat/safe_anchor.cpp"
+    },
+    {
+      "id": "hit_crystal",
+      "owner": "src/modules/combat/hit_crystal.hpp",
+      "model": "src/modules/combat/settings/hit_crystal_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/combat/hit_crystal.cpp"
+    },
+    {
+      "id": "crystal_aura",
+      "owner": "src/modules/combat/crystal_aura.hpp",
+      "model": "src/modules/combat/settings/crystal_aura_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/combat/crystal_aura.cpp"
+    },
+    {
+      "id": "watermark",
+      "owner": "src/modules/render/watermark.hpp",
+      "model": "src/modules/render/settings/watermark_settings.hpp",
+      "ownership": "render_preferences",
+      "panel": "src/modules/render/watermark.cpp"
+    },
+    {
+      "id": "arraylist",
+      "owner": "src/modules/render/arraylist.hpp",
+      "model": "src/modules/render/settings/arraylist_settings.hpp",
+      "ownership": "render_preferences",
+      "panel": "src/modules/render/arraylist.cpp"
+    },
+    {
+      "id": "glow_esp",
+      "owner": "src/modules/visual/glow_esp.hpp",
+      "model": "src/modules/visual/settings/glow_esp_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/glow_esp.cpp"
+    },
+    {
+      "id": "chams",
+      "owner": "src/modules/visual/chams.hpp",
+      "model": "src/modules/visual/settings/chams_settings.hpp",
+      "ownership": "existing_lock",
+      "panel": "src/modules/visual/chams.cpp"
+    },
+    {
+      "id": "china_hat",
+      "owner": "src/modules/visual/china_hat.hpp",
+      "model": "src/modules/visual/settings/china_hat_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/china_hat.cpp"
+    },
+    {
+      "id": "wings",
+      "owner": "src/modules/visual/wings.hpp",
+      "model": "src/modules/visual/settings/wings_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/wings.cpp"
+    },
+    {
+      "id": "cape",
+      "owner": "src/modules/visual/cape.hpp",
+      "model": "src/modules/visual/settings/cape_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/cape.cpp"
+    },
+    {
+      "id": "sky",
+      "owner": "src/modules/visual/sky.hpp",
+      "model": "src/modules/visual/settings/sky_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/sky.cpp"
+    },
+    {
+      "id": "ambience",
+      "owner": "src/modules/visual/ambience.hpp",
+      "model": "src/modules/visual/settings/ambience_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/ambience.cpp"
+    },
+    {
+      "id": "trails",
+      "owner": "src/modules/visual/trails.hpp",
+      "model": "src/modules/visual/settings/trails_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/trails.cpp"
+    },
+    {
+      "id": "hit_particles",
+      "owner": "src/modules/visual/hit_particles.hpp",
+      "model": "src/modules/visual/settings/hit_particles_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/hit_particles.cpp"
+    },
+    {
+      "id": "jump_circles",
+      "owner": "src/modules/visual/jump_circles.hpp",
+      "model": "src/modules/visual/settings/jump_circles_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/jump_circles.cpp"
+    },
+    {
+      "id": "block_highlight",
+      "owner": "src/modules/visual/block_highlight.hpp",
+      "model": "src/modules/visual/settings/block_highlight_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/block_highlight.cpp"
+    },
+    {
+      "id": "view_model",
+      "owner": "src/modules/visual/view_model.hpp",
+      "model": "src/modules/visual/settings/view_model_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/view_model.cpp"
+    },
+    {
+      "id": "player_esp",
+      "owner": "src/modules/visual/player_esp.hpp",
+      "model": "src/modules/visual/settings/player_esp_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/player_esp.cpp"
+    },
+    {
+      "id": "item_esp",
+      "owner": "src/modules/visual/item_esp.hpp",
+      "model": "src/modules/visual/settings/item_esp_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/item_esp.cpp"
+    },
+    {
+      "id": "storage_esp",
+      "owner": "src/modules/visual/storage_esp.hpp",
+      "model": "src/modules/visual/settings/storage_esp_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/storage_esp.cpp"
+    },
+    {
+      "id": "block_esp",
+      "owner": "src/modules/visual/block_esp.hpp",
+      "model": "src/modules/visual/settings/block_esp_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/block_esp.cpp"
+    },
+    {
+      "id": "xray",
+      "owner": "src/modules/visual/xray.hpp",
+      "model": "src/modules/visual/settings/xray_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/xray.cpp"
+    },
+    {
+      "id": "radar",
+      "owner": "src/modules/visual/radar.hpp",
+      "model": "src/modules/visual/settings/radar_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/radar.cpp"
+    },
+    {
+      "id": "spotify_hud",
+      "owner": "src/modules/visual/spotify_hud.hpp",
+      "model": "src/modules/visual/settings/spotify_hud_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/spotify_hud.cpp"
+    },
+    {
+      "id": "potion_hud",
+      "owner": "src/modules/visual/potion_hud.hpp",
+      "model": "src/modules/visual/settings/potion_hud_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/potion_hud.cpp"
+    },
+    {
+      "id": "full_bright",
+      "owner": "src/modules/visual/full_bright.hpp",
+      "model": "src/modules/visual/settings/full_bright_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/full_bright.cpp"
+    },
+    {
+      "id": "glint",
+      "owner": "src/modules/visual/glint.hpp",
+      "model": "src/modules/visual/settings/glint_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/glint.cpp"
+    },
+    {
+      "id": "optimizer",
+      "owner": "src/modules/visual/optimizer.hpp",
+      "model": "src/modules/visual/settings/optimizer_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/optimizer.cpp"
+    },
+    {
+      "id": "nametag",
+      "owner": "src/modules/visual/nametag.hpp",
+      "model": "src/modules/visual/settings/nametag_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/nametag.cpp"
+    },
+    {
+      "id": "jump_reset",
+      "owner": "src/modules/combat/jump_reset.hpp",
+      "model": "src/modules/combat/jump_reset_config.hpp",
+      "ownership": "revisioned_lock",
+      "panel": "src/modules/combat/jump_reset.cpp"
+    },
+    {
+      "id": "shield_breaker",
+      "owner": "src/modules/combat/shield_breaker.hpp",
+      "model": "src/modules/combat/settings/shield_breaker_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/combat/shield_breaker.cpp"
+    },
+    {
+      "id": "auto_totem",
+      "owner": "src/modules/combat/auto_totem.hpp",
+      "model": "src/modules/combat/settings/auto_totem_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/combat/auto_totem.cpp"
+    },
+    {
+      "id": "pearl_macro",
+      "owner": "src/modules/misc/pearl_macro.hpp",
+      "model": "src/modules/misc/settings/pearl_macro_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/pearl_macro.cpp"
+    },
+    {
+      "id": "chest_stealer",
+      "owner": "src/modules/misc/chest_stealer.hpp",
+      "model": "src/modules/misc/settings/chest_stealer_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/chest_stealer.cpp"
+    },
+    {
+      "id": "elytra_swapper",
+      "owner": "src/modules/misc/elytra_swapper.hpp",
+      "model": "src/modules/misc/settings/elytra_swapper_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/elytra_swapper.cpp"
+    },
+    {
+      "id": "auto_tool",
+      "owner": "src/modules/misc/auto_tool.hpp",
+      "model": "src/modules/misc/settings/auto_tool_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/auto_tool.cpp"
+    },
+    {
+      "id": "auto_armor",
+      "owner": "src/modules/misc/auto_armor.hpp",
+      "model": "src/modules/misc/settings/auto_armor_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/auto_armor.cpp"
+    },
+    {
+      "id": "no_jump_delay",
+      "owner": "src/modules/misc/no_jump_delay.hpp",
+      "model": null,
+      "ownership": "no_module_settings",
+      "panel": null
+    },
+    {
+      "id": "fast_stop",
+      "owner": "src/modules/misc/fast_stop.hpp",
+      "model": null,
+      "ownership": "no_module_settings",
+      "panel": null
+    },
+    {
+      "id": "strafe",
+      "owner": "src/modules/misc/strafe.hpp",
+      "model": "src/modules/misc/settings/strafe_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/strafe.cpp"
+    },
+    {
+      "id": "macro",
+      "owner": "src/modules/misc/macro.hpp",
+      "model": "src/modules/misc/settings/macro_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/macro.cpp"
+    },
+    {
+      "id": "inventory_profile",
+      "owner": "src/modules/misc/inventory_profile.hpp",
+      "model": "src/modules/misc/settings/inventory_profile_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/inventory_profile.cpp"
+    },
+    {
+      "id": "hotbar_optimizer",
+      "owner": "src/modules/misc/hotbar_optimizer.hpp",
+      "model": "src/modules/misc/settings/hotbar_optimizer_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/hotbar_optimizer.cpp"
+    },
+    {
+      "id": "freecam",
+      "owner": "src/modules/misc/freecam.hpp",
+      "model": "src/modules/misc/settings/freecam_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/freecam.cpp"
+    },
+    {
+      "id": "fly",
+      "owner": "src/modules/misc/fly.hpp",
+      "model": "src/modules/misc/settings/fly_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/fly.cpp"
+    },
+    {
+      "id": "inv_walk",
+      "owner": "src/modules/misc/inv_walk.hpp",
+      "model": "src/modules/misc/settings/inv_walk_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/inv_walk.cpp"
+    },
+    {
+      "id": "sprint",
+      "owner": "src/modules/misc/sprint.hpp",
+      "model": "src/modules/misc/settings/sprint_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/sprint.cpp"
+    },
+    {
+      "id": "trajectories",
+      "owner": "src/modules/misc/trajectories.hpp",
+      "model": "src/modules/misc/settings/trajectories_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/trajectories.cpp"
+    },
+    {
+      "id": "bridge_assist",
+      "owner": "src/modules/misc/bridge_assist.hpp",
+      "model": "src/modules/misc/settings/bridge_assist_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/bridge_assist.cpp"
+    },
+    {
+      "id": "fast_place",
+      "owner": "src/modules/misc/fast_place.hpp",
+      "model": "src/modules/misc/settings/fast_place_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/fast_place.cpp"
+    },
+    {
+      "id": "fast_exp",
+      "owner": "src/modules/misc/fast_exp.hpp",
+      "model": "src/modules/misc/settings/fast_exp_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/fast_exp.cpp"
+    },
+    {
+      "id": "pot_refill",
+      "owner": "src/modules/misc/pot_refill.hpp",
+      "model": "src/modules/misc/settings/pot_refill_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/pot_refill.cpp"
+    },
+    {
+      "id": "mouse_tweaks",
+      "owner": "src/modules/misc/mouse_tweaks.hpp",
+      "model": "src/modules/misc/settings/mouse_tweaks_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/misc/mouse_tweaks.cpp"
+    },
+    {
+      "id": "target_hud",
+      "owner": "src/modules/visual/target_hud.hpp",
+      "model": "src/modules/visual/settings/target_hud_settings.hpp",
+      "ownership": "snapshot_store",
+      "panel": "src/modules/visual/target_hud.cpp"
+    },
+    {
+      "id": "vape_aim_assist",
+      "owner": "src/modules/vape/vape_module.hpp",
+      "model": "src/modules/vape/vape_config.hpp",
+      "ownership": "existing_lock",
+      "panel": "src/modules/vape/vape_options.cpp"
+    }
+  ]
+}

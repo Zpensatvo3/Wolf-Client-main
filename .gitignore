@@ -1,0 +1,25 @@
+# Visual Studio / MSBuild outputs
+/build/
+/dist/
+/out/
+/aqtinstall.log
+/Release/
+/Debug/
+/custom-base/
+/OneStep/
+/.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+
+# Temporary exports and analysis artifacts
+__pycache__/
+*.py[cod]
+*.bak
+*.old
+*.orig
+*.tmp
+*.vmp
+*-bytes.txt
+*-disassembly.txt
