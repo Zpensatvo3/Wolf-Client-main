@@ -19,9 +19,9 @@ friends_manager click_gui panic notifications nameprotect anti_bot
 click_aim_assist vape_aim_assist triggerbot mace_swap
 anchor_macro safe_anchor hit_crystal crystal_aura watermark arraylist glow_esp
 chams china_hat wings cape sky ambience trails hit_particles jump_circles block_highlight
-view_model player_esp item_esp storage_esp block_esp radar spotify_hud target_hud
-full_bright nametag jump_reset shield_breaker auto_totem pearl_macro chest_stealer
-elytra_swapper auto_tool auto_armor sprint no_jump_delay fast_stop strafe macro inventory_profile hotbar_optimizer freecam inv_walk trajectories
+view_model player_esp item_esp storage_esp block_esp xray radar spotify_hud target_hud potion_hud
+full_bright glint optimizer nametag jump_reset shield_breaker auto_totem pearl_macro chest_stealer
+elytra_swapper auto_tool auto_armor sprint no_jump_delay fast_stop strafe macro inventory_profile hotbar_optimizer freecam fly inv_walk trajectories
 bridge_assist fast_place fast_exp
 pot_refill mouse_tweaks
 """.split()
@@ -84,10 +84,10 @@ class RepositoryHygieneTest(unittest.TestCase):
         self.write("README.md", "[bad](docs/guide.md#missing) [gone](gone.md)")
         self.assertEqual(len(validate_markdown(path)), 2)
 
-    def test_all_60_module_ids_and_order_are_preserved(self):
+    def test_all_module_ids_and_order_are_preserved(self):
         catalog = (ROOT / "src/modules/module_catalog.cpp").read_text(encoding="utf-8")
         ids = re.findall(r'\{\s*"([a-z0-9_]+)"\s*,\s*&', catalog)
-        self.assertEqual(len(BASELINE_IDS), 60)
+        self.assertEqual(len(BASELINE_IDS), 65)
         self.assertEqual(ids, BASELINE_IDS)
         manifest = json.loads((ROOT / "src/modules/settings_manifest.json").read_text(encoding="utf-8"))
         self.assertEqual({entry["id"] for entry in manifest["modules"]}, set(BASELINE_IDS))

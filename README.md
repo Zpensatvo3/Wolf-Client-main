@@ -1,6 +1,6 @@
 # OneStep
 
-Minecraft Fabric için Windows x64 üzerinde çalışan **C++20** istemci. OpenGL/ImGui (**GrimUI**) arayüzü, **59 modül**, HUD editörü ve **7 tam Fabric sürümü** (`1.21.1`, `1.21.4`, `1.21.8`, `1.21.11`, `26.1`, `26.1.1`, `26.1.2`) için sürüme özel Java köprüleri içerir.
+Minecraft Fabric için Windows x64 üzerinde çalışan **C++20** istemci. OpenGL/ImGui (**GrimUI**) arayüzü, **65 modül**, HUD editörü ve **7 tam Fabric sürümü** (`1.21.1`, `1.21.4`, `1.21.8`, `1.21.11`, `26.1`, `26.1.1`, `26.1.2`) için sürüme özel Java köprüleri içerir.
 
 Ayrıntılı teknik belgeler için [Dokümantasyon Merkezi](docs/README.md) ve [Yol Haritası](ROADMAP.md) dosyalarına bak.
 
@@ -62,7 +62,7 @@ git diff --check
 | Dizin | Sorumluluk |
 | --- | --- |
 | `src/app/` | Başlangıç, kapanış ve modül döngüsü |
-| `src/modules/` | 59 modül kataloğu, stable ID ve ayar şemaları |
+| `src/modules/` | 65 modül kataloğu, stable ID ve ayar şemaları |
 | `src/platform/`, `src/sdk/minecraft/` | Sürüm adaptörleri ve JNI/JVMTI |
 | `src/services/`, `src/bridge/` | Oyun/input servisleri ve Java köprüleri |
 | `src/gui/`, `src/ui/` | Platform/render, GrimUI, HUD ve sayfalar |

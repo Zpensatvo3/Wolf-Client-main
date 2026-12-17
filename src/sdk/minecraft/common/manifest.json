@@ -193,6 +193,9 @@
     "System": "java/lang/System"
   },
   "staged_classes": {
+    "1.21.11": {
+      "InactivityFpsLimiter": "net/minecraft/class_9919"
+    },
     "26.1": {
       "ItemLocalTransform": "org/joml/Matrix4f",
       "ItemTintList": "it/unimi/dsi/fastutil/ints/IntList",

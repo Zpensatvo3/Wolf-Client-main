@@ -19,25 +19,29 @@ def validate_sdk():
         errors.append("SDK manifest must list each explicit Minecraft build target")
     if set(manifest["headers"]) != {p.name for p in sdk.glob("*.hpp")}:
         errors.append("SDK header list and manifest differ")
+    expected = dict(manifest["classes"])
+    for target, staged in manifest["staged_classes"].items():
+        if target not in manifest["targets"]:
+            errors.append(f"Unknown SDK target: {target}")
+        for name, java_name in staged.items():
+            if name in expected:
+                errors.append(f"Duplicate SDK manifest class: {name}")
+            expected[name] = java_name
     classes = {}
     for filename in manifest["headers"]:
         source = (sdk / filename).read_text(encoding="utf-8")
         if '#include "../../../mappings.hpp"' in source:
             errors.append(f"SDK domain depends on compatibility umbrella: {filename}")
         for name, java_name in re.findall(r'(?:BEGIN_KLASS_DEF(?:_EX)?|KLASS_DECLARATION)\(\s*([\w$]+),\s*(?:ONESTEP_MC_NAME\()?"([^"]+)"', source):
-            # Target-only helper is not part of the existing 1.21.x class manifest.
-            if name in manifest.get("staged_classes", {}).get("26.1", {}):
-                if java_name != manifest["staged_classes"]["26.1"][name]:
-                    errors.append(f"Staged 26.1 class differs from manifest: {name}")
-                continue
             if name in classes:
                 errors.append(f"Duplicate SDK mapping: {name}")
             classes[name] = java_name
         for include in re.findall(r'^\s*#include\s*"([^"]+)"', source, re.M):
             if not (sdk / include).is_file():
                 errors.append(f"Missing SDK include: {filename}: {include}")
-    if classes != manifest["classes"]:
-        errors.append("SDK class names differ from the version manifest")
+    for name in sorted(classes.keys() | expected.keys()):
+        if classes.get(name) != expected.get(name):
+            errors.append(f"SDK class {name}: header={classes.get(name)}, manifest={expected.get(name)}")
     if len((ROOT / "src/mappings.hpp").read_text(encoding="utf-8").splitlines()) > 10:
         errors.append("mappings.hpp must remain a compatibility umbrella")
     return errors

@@ -1,6 +1,6 @@
 # Modül kataloğu ve config sözleşmesi
 
-OneStep kataloğu toplam **59 modül** içerir. Tam kayıt listesi ve kararlı kimlik (`stable_id`) otoritesi `src/modules/module_catalog.cpp` ile `src/modules/settings_manifest.json` dosyalarıdır.
+OneStep kataloğu toplam **65 modül** içerir. Tam kayıt listesi ve kararlı kimlik (`stable_id`) otoritesi `src/modules/module_catalog.cpp` ile `src/modules/settings_manifest.json` dosyalarıdır.
 
 ## Modül rehberleri
 

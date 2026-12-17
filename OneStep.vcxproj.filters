@@ -608,6 +608,9 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="src\ui\workspace_style.hpp">
+      <Filter>Header Files\src\ui</Filter>
+    </ClInclude>
     <ClInclude Include="src\ui\grim_ui.hpp">
       <Filter>Header Files\src\ui</Filter>
     </ClInclude>

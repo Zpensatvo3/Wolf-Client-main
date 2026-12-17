@@ -16,7 +16,7 @@ Tüm teknik belgeler konuya göre klasörlere ayrılmıştır:
 
 ## Modüller (`docs/modules/`)
 
-- [Modül Kataloğu ve Config Sözleşmesi](modules/overview.md) — 59 modül, ayar şeması ve config/keybind sınırları
+- [Modül Kataloğu ve Config Sözleşmesi](modules/overview.md) — 65 modül, ayar şeması ve config/keybind sınırları
 - [Combat Modülleri](modules/combat.md) — Anti Bot, Triggerbot, Jump Reset, Auto Totem, Hit Crystal, Aim Assist
 - [Aim Assist ve Click Aim Assist](modules/aim-assist.md) — V2 interpolasyon farkları ve birleştirilmiş Click Aim Assist
 - [Anchor Macro ve Safe Anchor](modules/anchor-and-safe-anchor.md) — Normal/Legit Java akışı ve native Safe Anchor
