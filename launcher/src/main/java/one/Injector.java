@@ -5,13 +5,27 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.concurrent.TimeUnit;
 
 public final class Injector {
     public enum Method { LOAD_LIBRARY, MANUAL_MAP }
+    private static final Path LOG = Path.of(
+        System.getenv().getOrDefault("LOCALAPPDATA", System.getProperty("java.io.tmpdir")),
+        "OneStep", "inject.log"
+    );
 
     private Injector() {}
+
+    private static void log(String msg) {
+        try {
+            Files.createDirectories(LOG.getParent());
+            Files.writeString(LOG, Instant.now() + " " + msg + System.lineSeparator(),
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException ignored) {}
+    }
 
     public static long inject(byte[] dllBytes) throws IOException, InterruptedException {
         return inject(dllBytes, Method.LOAD_LIBRARY);
@@ -65,17 +79,20 @@ public final class Injector {
             }
         }
         String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+        if (!output.isEmpty()) log(output);
         if (!p.waitFor(20, TimeUnit.SECONDS)) {
             p.destroyForcibly();
+            log("TIMEOUT");
             throw new IOException("Injection timed out.");
         }
         if (p.exitValue() != 0) {
-            throw new IOException(output.isEmpty() ? "Injection failed (exit " + p.exitValue() + ")." : output);
+            throw new IOException(output.isEmpty() ? "Injection failed (exit " + p.exitValue() + ")." : output.lines().reduce((a, b) -> b).orElse(output));
         }
+        String last = output.lines().reduce((a, b) -> b).orElse("");
         try {
-            return Long.parseLong(output);
+            return Long.parseLong(last);
         } catch (NumberFormatException e) {
-            throw new IOException(output.isEmpty() ? "Unexpected injector output." : output);
+            throw new IOException(output.isEmpty() ? "Unexpected injector output." : last);
         }
     }
 
@@ -98,10 +115,12 @@ public final class Injector {
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern IntPtr VirtualAllocEx(IntPtr proc, IntPtr addr, UIntPtr size, uint type, uint prot);\n"
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool VirtualFreeEx(IntPtr proc, IntPtr addr, UIntPtr size, uint type);\n"
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool WriteProcessMemory(IntPtr proc, IntPtr addr, byte[] buf, UIntPtr size, out UIntPtr written);\n"
+            + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool ReadProcessMemory(IntPtr proc, IntPtr addr, byte[] buf, UIntPtr size, out UIntPtr read);\n"
             + "  [DllImport(\"kernel32.dll\", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr GetModuleHandle(string name);\n"
             + "  [DllImport(\"kernel32.dll\", CharSet = CharSet.Ansi, SetLastError = true)] public static extern IntPtr GetProcAddress(IntPtr mod, string name);\n"
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern IntPtr CreateRemoteThread(IntPtr proc, IntPtr attr, UIntPtr stack, IntPtr start, IntPtr param, uint flags, out uint tid);\n"
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern uint WaitForSingleObject(IntPtr handle, uint ms);\n"
+            + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool GetExitCodeThread(IntPtr handle, out uint code);\n"
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool GetExitCodeThread(IntPtr handle, out uint code);\n"
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool CloseHandle(IntPtr handle);\n"
             + "  public static int Inject(int pid, string dllPath) {\n"
@@ -160,10 +179,12 @@ public final class Injector {
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);\n"
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern IntPtr VirtualAllocEx(IntPtr proc, IntPtr addr, UIntPtr size, uint type, uint prot);\n"
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool WriteProcessMemory(IntPtr proc, IntPtr addr, byte[] buf, UIntPtr size, out UIntPtr written);\n"
+            + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool ReadProcessMemory(IntPtr proc, IntPtr addr, byte[] buf, UIntPtr size, out UIntPtr read);\n"
             + "  [DllImport(\"kernel32.dll\", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr GetModuleHandle(string name);\n"
             + "  [DllImport(\"kernel32.dll\", CharSet = CharSet.Ansi, SetLastError = true)] public static extern IntPtr GetProcAddress(IntPtr mod, string name);\n"
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern IntPtr CreateRemoteThread(IntPtr proc, IntPtr attr, UIntPtr stack, IntPtr start, IntPtr param, uint flags, out uint tid);\n"
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern uint WaitForSingleObject(IntPtr handle, uint ms);\n"
+            + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool GetExitCodeThread(IntPtr handle, out uint code);\n"
             + "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool CloseHandle(IntPtr handle);\n"
             + "  static ushort U16(byte[] b, int o) { return BitConverter.ToUInt16(b, o); }\n"
             + "  static uint U32(byte[] b, int o) { return BitConverter.ToUInt32(b, o); }\n"
@@ -230,7 +251,7 @@ public final class Injector {
             + "      ulong pGetProc = (ulong)GetProcAddress(k32, \"GetProcAddress\").ToInt64();\n"
             + "      ulong pRtlAdd = (ulong)GetProcAddress(k32, \"RtlAddFunctionTable\").ToInt64();\n"
             + "      if (pGetMod == 0 || pLoadLib == 0 || pGetProc == 0) return Marshal.GetLastWin32Error();\n"
-            + "      byte[] ctx = new byte[72];\n"
+            + "      byte[] ctx = new byte[80];\n"
             + "      Array.Copy(BitConverter.GetBytes((ulong)remote.ToInt64()), 0, ctx, 0, 8);\n"
             + "      Array.Copy(BitConverter.GetBytes(pLoadLib), 0, ctx, 8, 8);\n"
             + "      Array.Copy(BitConverter.GetBytes(pGetProc), 0, ctx, 16, 8);\n"
@@ -251,9 +272,9 @@ public final class Injector {
             + "      Action<string> JZ = s => { E(new byte[]{ 0x0F, 0x84 }); fix.Add(Tuple.Create(b.Count, s)); E(new byte[4]); };\n"
             + "      Action<string> JMP = s => { b.Add(0xE9); fix.Add(Tuple.Create(b.Count, s)); E(new byte[4]); };\n"
             + "      E(new byte[]{ 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x20 });\n"
-            + "      E(new byte[]{ 0x48, 0x89, 0xCB, 0x4C, 0x8B, 0x23, 0x48, 0x8B, 0x43, 0x20, 0x48, 0x85, 0xC0 });\n"
+            + "      E(new byte[]{ 0x48, 0x89, 0xCB, 0xC7, 0x43, 0x48, 0x01, 0x00, 0x00, 0x00, 0x4C, 0x8B, 0x23, 0x48, 0x8B, 0x43, 0x20, 0x48, 0x85, 0xC0 });\n"
             + "      JZ(\"done_imp\");\n"
-            + "      E(new byte[]{ 0x49, 0x01, 0xC4 });\n"
+            + "      E(new byte[]{ 0xC7, 0x43, 0x48, 0x02, 0x00, 0x00, 0x00, 0x49, 0x01, 0xC4 });\n"
             + "      L(\"desc_loop\");\n"
             + "      E(new byte[]{ 0x41, 0x8B, 0x44, 0x24, 0x0C, 0x85, 0xC0 });\n"
             + "      JZ(\"done_imp\");\n"
@@ -277,13 +298,13 @@ public final class Injector {
             + "      E(new byte[]{ 0x49, 0x83, 0xC4, 0x14 });\n"
             + "      JMP(\"desc_loop\");\n"
             + "      L(\"done_imp\");\n"
-            + "      E(new byte[]{ 0x48, 0x8B, 0x4B, 0x28, 0x48, 0x85, 0xC9 });\n"
+            + "      E(new byte[]{ 0xC7, 0x43, 0x48, 0x03, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x4B, 0x28, 0x48, 0x85, 0xC9 });\n"
             + "      JZ(\"run_tls\");\n"
             + "      E(new byte[]{ 0x48, 0x8B, 0x43, 0x18, 0x48, 0x85, 0xC0 });\n"
             + "      JZ(\"run_tls\");\n"
             + "      E(new byte[]{ 0x48, 0x03, 0x0B, 0x8B, 0x53, 0x30, 0x4C, 0x8B, 0x03, 0xFF, 0xD0 });\n"
             + "      L(\"run_tls\");\n"
-            + "      E(new byte[]{ 0x48, 0x8B, 0x43, 0x40, 0x48, 0x85, 0xC0 });\n"
+            + "      E(new byte[]{ 0xC7, 0x43, 0x48, 0x04, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x43, 0x40, 0x48, 0x85, 0xC0 });\n"
             + "      JZ(\"call_entry\");\n"
             + "      E(new byte[]{ 0x48, 0x03, 0x03, 0x48, 0x8B, 0x70, 0x18, 0x48, 0x85, 0xF6 });\n"
             + "      JZ(\"call_entry\");\n"
@@ -293,11 +314,11 @@ public final class Injector {
             + "      E(new byte[]{ 0x48, 0x8B, 0x0B, 0xBA, 0x01, 0x00, 0x00, 0x00, 0x4D, 0x31, 0xC0, 0xFF, 0xD0, 0x48, 0x83, 0xC6, 0x08 });\n"
             + "      JMP(\"tls_loop\");\n"
             + "      L(\"call_entry\");\n"
-            + "      E(new byte[]{ 0x8B, 0x43, 0x34, 0x85, 0xC0 });\n"
+            + "      E(new byte[]{ 0xC7, 0x43, 0x48, 0x05, 0x00, 0x00, 0x00, 0x8B, 0x43, 0x34, 0x85, 0xC0 });\n"
             + "      JZ(\"epilogue\");\n"
             + "      E(new byte[]{ 0x48, 0x03, 0x03, 0x48, 0x8B, 0x0B, 0xBA, 0x01, 0x00, 0x00, 0x00, 0x4D, 0x31, 0xC0, 0xFF, 0xD0 });\n"
             + "      L(\"epilogue\");\n"
-            + "      E(new byte[]{ 0x48, 0x83, 0xC4, 0x20, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E, 0x5B, 0xC3 });\n"
+            + "      E(new byte[]{ 0xC7, 0x43, 0x48, 0x06, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC4, 0x20, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E, 0x5B, 0xC3 });\n"
             + "      foreach (var f in fix) {\n"
             + "        int d = lbl[f.Item2] - (f.Item1 + 4);\n"
             + "        byte[] db = BitConverter.GetBytes(d);\n"
@@ -311,7 +332,14 @@ public final class Injector {
             + "      IntPtr hThread = CreateRemoteThread(hProc, IntPtr.Zero, UIntPtr.Zero, stubMem, ctxMem, 0, out tid);\n"
             + "      if (hThread == IntPtr.Zero) return Marshal.GetLastWin32Error();\n"
             + "      WaitForSingleObject(hThread, 10000);\n"
+            + "      uint exitCode = 0;\n"
+            + "      GetExitCodeThread(hThread, out exitCode);\n"
+            + "      byte[] outCtx = new byte[80]; UIntPtr nRead;\n"
+            + "      ReadProcessMemory(hProc, ctxMem, outCtx, (UIntPtr)80, out nRead);\n"
+            + "      uint stage = BitConverter.ToUInt32(outCtx, 72);\n"
+            + "      Console.WriteLine(\"MM pid=\" + pid + \" base=0x\" + remote.ToInt64().ToString(\"X\") + \" stage=\" + stage + \" exit=0x\" + exitCode.ToString(\"X\"));\n"
             + "      CloseHandle(hThread);\n"
+            + "      if (stage != 6) return (int)(stage * 1000 + (exitCode != 0 ? 999 : 0));\n"
             + "      return 0;\n"
             + "    } finally {\n"
             + "      CloseHandle(hProc);\n"
