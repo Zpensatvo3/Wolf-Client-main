@@ -33,7 +33,7 @@ public final class Launcher extends Application {
     private final Label status=new Label(), installed=new Label(), title=new Label(), notes=new Label(), release=new Label();
     private final ProgressBar progress=new ProgressBar();
     private final CheckBox automatic=new CheckBox("Install client updates automatically");
-    private final CheckBox manualMap=new CheckBox("Manual-map injection (no temp file)");
+    private final CheckBox hijack=new CheckBox("Thread-hijack injection (LdrLoadDll)");
     private final List<Button> nav=new ArrayList<>();
     private final ExecutorService worker=Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().factory());
     private final Node art=Art.landscape();
@@ -129,7 +129,7 @@ public final class Launcher extends Application {
             refresh.disableProperty().bind(versions.disabledProperty());
             var folder=button("Open client folder","M1 3 H7 L9 5 H17 V15 H1 Z",this::openFolder);
             var path=label(data.resolve(game).toString(),12,"dim");path.setWrapText(true);
-            page.getChildren().addAll(label("Updates",18,""),card(new VBox(12,automatic,manualMap,
+            page.getChildren().addAll(label("Updates",18,""),card(new VBox(12,automatic,hijack,
                 label("Launcher updates install separately on the next start.",12,"dim"),refresh)),
                 label("Storage",18,""),card(new VBox(9,path,folder)),
                 label(local?"Release source  ·  Local preview":"Release source  ·  HTTPS",13,"dim"));
@@ -263,7 +263,7 @@ public final class Launcher extends Application {
                     if(r.size()>0) Platform.runLater(()->progress.setProgress((double)count/r.size()));
                 });
                 Platform.runLater(()->{status.setText("Injecting into Minecraft…");progress.setProgress(-1);});
-                long pid=Injector.inject(dll,manualMap.isSelected()?Injector.Method.MANUAL_MAP:Injector.Method.LOAD_LIBRARY);
+                long pid=Injector.inject(dll,hijack.isSelected()?Injector.Method.THREAD_HIJACK:Injector.Method.NT_LDR_LOAD);
                 Platform.runLater(()->{
                     progress.setProgress(1);
                     status.setText("Injected into Minecraft (PID "+pid+")");
