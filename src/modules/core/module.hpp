@@ -41,6 +41,10 @@ namespace modules
         bool apply_config_settings(const std::string& object);
         virtual void visit_config(config_visitor&) {}
 
+        hotkeys bindings() const { return bindings_.read(); }
+        void set_bindings(const hotkeys& keys) {
+            if (bindings_.write(keys)) keybind_revision.fetch_add(1, std::memory_order_release);
+        }
         int get_keybind() const;
         void set_keybind(int value);
         virtual bool supports_keybind() const { return true; }
@@ -70,7 +74,7 @@ namespace modules
         virtual bool has_custom_options() { return get_options_height() > 45.0f; }
 
     protected:
-        std::atomic_int keybind{0};
+        hotkey_store bindings_;
         std::random_device rd{};
         std::mt19937_64 gen{ rd() };
 

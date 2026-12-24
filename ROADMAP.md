@@ -1,40 +1,32 @@
-# OneStep — Yol Haritası (Premium Kalite & Mevcut Özellik Odaklı)
+# OneStep — Yol haritası
 
-> **Odak:** Yeni modül yığmak yerine eldeki 59 modülü arayüz, akıcılık, ayar ergonomisi, görsel tutarlılık ve `1.21.11` kararlılığı açısından üst seviye (premium) deneyime taşımak.
+Ana odak GrimUI ve 1.21.11 kararlılığı, mevcut 51 modülün ayar ergonomisi, güvenilir config işlemleri ve sürdürülebilir hibrit mimaridir. Katalog ve doğrulama kapsamı için [modül rehberi](docs/modules/overview.md) esas alınır.
 
-## 1. Arayüz, Ayar Ergonomisi ve Preset Deneyimi (GrimUI)
+## Arayüz, HUD ve Cloud
 
-- [x] **Ortak Preset Sistemi:** `Aim Assist` (`Legit / Balanced / Snappy`) ve `Inventory Profile` (`PvP / Crystal / SMP`) modüllerindeki tek tık preset yapısını `Triggerbot`, `Strafe`, `Jump Reset`, `Crystal Aura`, `Anchor Macro` ve `Player ESP` için standartlaştırmak.
-- [x] **Ayar Gruplama ve Sadeleştirme:** Uzun ayar listelerine sahip modülleri (`Triggerbot`, `Click Aim Assist`, `Player ESP`, `Target HUD`, `Crystal Aura`, `Anchor Macro`, `Strafe`) şema tabanlı bölüm başlıkları, hover ipuçları ve koşullu görünürlükle sadeleştirmek.
-- [x] **Modül Bazlı Varsayılana Sıfırlama (Reset):** Her ayar çekmecesine görünür ayarları tek tıkla varsayılan değerlere döndüren `Reset Defaults` aksiyonu eklemek.
-- [x] **HUD Editörü Hizalama Yardımcıları:** Sürükle-bırak sırasında ekran ortası / kenar / komşu hizalama kılavuz çizgileri, canlı `(X, Y)` etiketi, tek tık `Reset All` ve ortak `surface_style` cam yüzey dili.
+- [x] Modules, Configs, Keybinds, Hud ve Friends sayfalarını ortak GrimUI kabuğunda toplamak.
+- [x] Modül kartları, sağ tık ayar paneli ve tek renkli arama yüzeyi.
+- [x] Themes paneli, beş renk kanalı, HEX/RGB, opaklık ve oturumluk paletler.
+- [x] Watermark, ArrayList, FPS/BPS ve Coordinates için etkileşimli HUD editörü.
+- [x] Özel bulut profilleri, kodla paylaşım ve topluluk profilleri.
+- [ ] Tema, ölçek ve küçültülmüş pencere görünümünü gerçek oyun oturumlarında doğrulamak.
 
-## 2. Mevcut Modüllerin Kalite ve Akıcılık İyileştirmeleri
+## Modüller
 
-- [x] **Movement Uyumu (`Strafe`, `Fast Stop`, `Hotbar Optimizer`):** `Strafe` ve `Fast Stop` birlikte açıkken çift durdurma çakışmasını otomatik koordinasyonla önlemek; `Hotbar Optimizer` ayar ipuçlarını `1.21.11` için netleştirmek.
-- [ ] **Freecam Akıcılığı:** Anlık hız başlangıcı yerine yumuşak kamera ivmelenme/yavaşlama (damping) ve aktifken sade koordinat/durum göstergesi eklemek.
-- [x] **Inventory Profile Geliştirmesi:** Mevcut hotbar dizilimini tek tıkla profile kaydetme (`Capture Current Hotbar`) eklemek.
-- [x] **Macro Kullanılabilirliği:** Makro satırlarına `CMD`/`MSG` rozeti ve aktif aksan vurgusu eklemek.
-- [x] **Aim Assist & Click Aim Assist İnce Ayarı:** Hedef geçişinde 160 ms yumuşak geçiş sönümlemesi (target-switch damping) ve ClickGUI kart/çekmece çakışma uyarıları.
-- [x] **Hit Particles Yeniden Tasarımı:** Hava sürtünmeli + yerçekimli yeni parçacık fiziği ve yeni `Glow Orb` stili ile yenilenmiş `Stars`/`Sparks`/`Rings` efektleri.
-- [x] **Performans & Canlı Profilci:** Paylaşımlı per-frame kamera/oyuncu önbelleği (`render_frame_cache`) ve `Click GUI` altından açılıp kapanabilen canlı **Module Frame Profiler** HUD'ı.
-- [ ] **Cape ve Wings Yenilemesi:** İki kozmetik modülünü Java render tarafına taşımak ve resimsiz prosedürel stilleri kaldırmak.
+- [x] Aim Assist için Simple/Adaptive motorları; Click Aim Assist için birleşik Legit/Blatant ayarları.
+- [x] Strafe'i client tick ve gerçek A/D binding'leri ile çalışan giriş tabanlı modele taşımak.
+- [x] Shield Breaker'ı manuel ve Triggerbot saldırısına eşlik eden balta hazırlığına sadeleştirmek.
+- [x] Auto Pre Hit modülünü kataloğa eklemek.
+- [ ] Auto Pre Hit kimliğini ayar manifestine ve katalog test tabanına dahil etmek.
+- [ ] Freecam ivmelenme/yavaşlama ve uzun oturum davranışını incelemek.
 
-## 3. Mimari, Köprüler ve `1.21.11` Kararlılığı
+## Mimari, performans ve sürümler
 
-- [ ] **Mouse Tweaks Java Geçişi:** `Mouse Tweaks` modülünü diğer envanter yardımcılarıyla aynı `InventoryBridge` yapısına taşımak.
-- [ ] **1.21.11 Birincil Doğrulama Akışı:** Tüm offline C++20, GrimUI ve Java köprü testlerinin varsayılan olarak `1.21.11` hedefiyle eksiksiz doğrulanması ve uzun oturum FPS/bellek ölçümü.
+- [x] Altı oyun köprüsü, ayrı görsel dönüştürücüler ve sürüme özel DLL hedefleri.
+- [x] Hit Crystal, Triggerbot, Jump Reset, Anchor Macro, Auto Totem, Crystal Aura ve Shield Breaker için WorldBridge denetleyicileri.
+- [x] Yerel artımlı derleme ve CI sccache düzeni.
+- [ ] Güncel katalog ve ayar sözleşmesiyle tam offline/Java/C++ doğrulama paketini tamamlamak.
+- [ ] 1.21.11 üzerinde gerçek oyun, dünya geçişleri, kapatma, FPS ve bellek için uzun oturum kabulü.
+- [ ] Diğer altı tam Fabric hedefinin güncel Windows derleme ve oyun kabulünü tamamlamak.
 
-## 4. Tamamlananlar
-
-- [x] Strafe (tick-senkronlu, Smooth/Strict/Instant, ayrı Air/Ground strength, Hurt Grace, swimming/usingItem koruması)
-- [x] Macro (sınırsız komut/mesaj, tuş ataması, çakışma uyarısı, satır sıralama)
-- [x] Inventory Profile (Hotbar 1–9 kategori kuralları, PvP/Crystal/SMP preset'leri)
-- [x] Freecam (yerel kamera entity'si, remapped tuş desteği, hasarda otomatik kapanma)
-- [x] Hotbar Optimizer (erken `syncSelectedSlot`, boş slot atlama, debounce)
-- [x] Vape Aim Assist bug düzeltmeleri, gruplu ayarlar/preset'ler ve ana `Aim Assist` olarak terfi ettirilmesi (eski `Aim Assist V2` kaldırıldı)
-- [x] Inventory Clicker ve Normal/Vape Right-Left Clicker kaldırıldı
-- [x] Panic → `Self Destruct` adlandırması, GrimUI düzen/tema/ArrayList düzeltmeleri
-- [x] Legit ve Blatant Click Aim Assist tek modülde birleştirildi
-- [x] Hit Crystal, Shield Breaker, Triggerbot, Jump Reset, Anchor Macro ve Auto Totem Java `WorldBridge` tarafına taşındı ([Argon referansı](docs/reference/argon-behavior.md))
-- [x] Sky atmosferleri, Block ESP 3D kutular ve uzun kullanım optimizasyonları (Player ESP tek tarama, Spotify snapshot, GPU doku temizliği)
+Kasım ayındaki eski teslim, performans ve tasarım kayıtları [denetim arşivinde](docs/README.md#referans-ve-tarihsel-denetimler) bulunur. Kaldırılmış görsel/kozmetik modüller için eski geliştirme maddeleri geçmiş teslimlerin parçasıdır.

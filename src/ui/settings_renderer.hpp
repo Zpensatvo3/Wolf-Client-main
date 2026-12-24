@@ -85,55 +85,11 @@ namespace gui::settings
         }
     }
 
-    struct preset_option
-    {
-        const char* label = "";
-        const char* tooltip = nullptr;
-        bool active = false;
-    };
-
-    inline bool preset_row(const char* label, bool active = false, bool danger = false)
-    {
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const float width = (std::max)(1.f, ImGui::GetContentRegionAvail().x);
-        const bool clicked = ImGui::InvisibleButton(label, {width, 30.f});
-        const bool hovered = ImGui::IsItemHovered();
-        if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-        if (!ImGui::IsItemVisible()) return clicked;
-
-        auto* draw = ImGui::GetWindowDrawList();
-        const ImVec2 end{at.x + width, at.y + 30.f};
-        const auto accent = ImGui::GetStyleColorVec4(ImGuiCol_CheckMark);
-        const auto ink = danger ? ImVec4(1.f,.43f,.45f,1.f) : accent;
-        const auto fill = active || danger ? ink : ImVec4(1,1,1,1);
-        const float opacity = active ? (hovered ? .19f : .12f) : (hovered ? .08f : .032f);
-        draw->AddRectFilled(at,end,ImGui::GetColorU32(ImVec4(fill.x,fill.y,fill.z,opacity)),5.f);
-        const ImU32 color = active || danger ? ImGui::GetColorU32(ink) : ImGui::GetColorU32(ImGuiCol_Text);
-        const ImVec4 clip{at.x+8.f,at.y,end.x-24.f,end.y};
-        draw->AddText(ImGui::GetFont(),15.f,{at.x+9.f,at.y+7.f},color,label,
-            std::strstr(label, "##"),0.f,&clip);
-        if (active) {
-            const float x = end.x-15.f, y = at.y+15.f;
-            draw->AddLine({x-4.f,y},{x-1.f,y+3.f},color,1.6f);
-            draw->AddLine({x-1.f,y+3.f},{x+5.f,y-4.f},color,1.6f);
-        }
-        return clicked;
-    }
+    using preset_option = gui::list_choice;
 
     inline int render_presets(std::span<const preset_option> presets, const char* section_title = "Presets")
     {
-        if (presets.empty()) return -1;
-        if (section_title && *section_title) gui::option_section(section_title);
-        int clicked = -1;
-        for (int i = 0; i < static_cast<int>(presets.size()); ++i)
-        {
-            const auto& preset = presets[i];
-            ImGui::PushID(i);
-            if (preset_row(preset.label, preset.active)) clicked = i;
-            if (preset.tooltip && *preset.tooltip) gui::option_tooltip(preset.tooltip);
-            ImGui::PopID();
-        }
-        return clicked;
+        return gui::option_list(section_title, presets);
     }
 
     template<class Config>

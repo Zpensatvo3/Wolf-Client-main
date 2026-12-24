@@ -1,12 +1,16 @@
 #pragma once
 
 #include <cstring>
+#include "../modules/vape/v421_catalog.hpp"
 
 namespace gui
 {
     inline const char* module_description(const char* name)
     {
         if (!name) return "";
+        if (std::strncmp(name, "Vape ", 5) == 0)
+            for (const auto& item : modules::v421::catalog)
+                if (std::strcmp(item.display, name) == 0) return item.description;
         struct entry { const char* name; const char* english; };
         static constexpr entry descriptions[]{
             { "friends manager", "Manage your friends list" },
@@ -17,6 +21,7 @@ namespace gui
             { "anti bot", "Skip suspected fake players" },
             { "Click Aim Assist", "Aim while clicking with selectable Legit and Blatant modes" },
             { "triggerbot", "Attack the target you aim at" },
+            { "auto pre hit", "Strike with a sword and return to your firework rocket" },
             { "mace swap", "Switch to a mace before hitting" },
             { "anchor macro", "Place, charge and explode an anchor" },
             { "safe anchor", "Place cover, charge and detonate an anchor while standing still" },
@@ -26,9 +31,8 @@ namespace gui
             { "shield breaker", "Switch to an axe against shields" },
             { "auto totem", "Put a totem in your hand" },
             { "pearl macro", "Throw a pearl and switch back" },
-            { "strafe", "Redirect movement smoothly while preserving speed" },
+            { "strafe", "Humanized A/D key weaving synced to client ticks" },
             { "macro", "Bind unlimited chat commands and messages to keys" },
-            { "inventory profile", "Automatically arrange your hotbar by item rules and presets" },
             { "hotbar optimizer", "Sync hotbar slot changes immediately for smoother switching" },
             { "freecam", "Detach the camera to fly and scout around freely" },
             { "chest stealer", "Move chest items into your inventory" },
@@ -48,16 +52,6 @@ namespace gui
             { "arraylist", "List your enabled modules" },
             { "glow esp", "Highlight players with a glow" },
             { "chams", "Color player models" },
-            { "china hat", "Wear a cone hat in third person" },
-            { "wings", "Wear animated wings in third person" },
-            { "cape", "Wear a cape that sways as you move" },
-            { "sky", "Change the sky and horizon colors" },
-            { "ambience", "Animated northern lights, starfield, shooting stars, ambient particles and world mood" },
-            { "trails", "Leave particles and footprints as you move" },
-            { "hit particles", "Show particles when your target takes a hit" },
-            { "jump circles", "Show rings when you jump or land" },
-            { "block highlight", "Outline the block you look at" },
-            { "view model", "Adjust the look of items in your hands" },
             { "player esp", "Mark players with boxes and labels" },
             { "item esp", "Mark items on the ground" },
             { "storage esp", "Mark chests and other storage blocks" },
@@ -66,10 +60,6 @@ namespace gui
             { "full bright", "Make dark areas brighter" },
             { "nametag", "Show more details above players" },
             { "trajectories", "Show where thrown items will go" },
-            { "spotify hud", "Show your Spotify song and lyrics" },
-            { "target hud", "Show your target's health and equipment" },
-            { "potion hud", "Display active potion effects, icons and timers" },
-            { "glint", "Customize item and armor enchantment glint" },
             { "optimizer", "Hide fire/water overlays, shrink totems and boost FPS" },
             { "aim assist", "Help you aim at a target" },
         };

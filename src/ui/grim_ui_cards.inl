@@ -21,48 +21,40 @@
         return nullptr;
     }
 
-    void render_search(const ImVec2& position, float width, float height = 34.f)
+    bool render_search(const ImVec2& position, float width, float height = 34.f)
     {
-        const auto& results = search_results();
-        state.search_selection = results.empty() ? 0 : std::clamp(state.search_selection, 0, static_cast<int>(results.size()) - 1);
-        const std::string query_before = state.search;
-        const bool completion_was_active = state.search_completion_active;
-        modules::module* completion = results.empty() ? nullptr : results[static_cast<std::size_t>(state.search_selection)];
+        // Copy the completion before entering ImGui. A keystroke can change
+        // the query and invalidate the previous selection in this very frame.
+        std::string completion;
+        if (state.search_cached && state.cached_search == state.search &&
+            static_cast<size_t>(state.search_selection) < state.search_modules.size()){
+            auto* m=state.search_modules[state.search_selection];
+            if(m && m->get_name()) completion=m->get_name();
+        }
 
         auto* draw = ImGui::GetWindowDrawList();
         const ImVec2 end(position.x + width, position.y + height);
         const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseHoveringRect(position, end);
 
-        const ImU32 bg = state.search_active
-            ? IM_COL32(20, 20, 27, 255)
-            : (hovered ? IM_COL32(17, 17, 23, 255) : IM_COL32(13, 13, 17, 255));
-        draw->AddRectFilled(position, end, bg, 7.f);
-        draw->AddRect(position, end,
-            state.search_active ? alpha(accent, 0.62f) : (hovered ? IM_COL32(255, 255, 255, 28) : IM_COL32(255, 255, 255, 16)), 7.f);
-
-        // Clickable magnifying glass area to focus search
+        const bool clear_hovered = hovered && state.search[0] && ImGui::GetIO().MousePos.x >= end.x - 28.f;
+        if (clear_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            clear_search();
+            completion.clear();
+            state.focus_search=true;
+        }
+        auto& fx=state.search_fx;
+        const double now=ImGui::GetTime();
+        const bool instant=gui::ui_state::get_preferences().reduce_motion;
+        const auto progress=[&](double start,float duration){
+            if(instant || start<0) return 1.f;
+            return std::clamp(float(now-start)/duration,0.f,1.f);
+        };
+        fx.focus=gui::approach(fx.focus,state.search_active || state.focus_search ? 1.f : hovered ? .45f : 0.f,19.f);
+        const std::string before=state.search;
         ImGui::SetCursorScreenPos(position);
-        if (ImGui::InvisibleButton("##focus_search", {32.f, height}))
-            state.focus_search = true;
-
-        const bool has_query = state.search[0] != '\0';
-        char count_badge[24]{};
-        float right_reserved = 30.f;
-        if (has_query)
-        {
-            std::snprintf(count_badge, sizeof(count_badge), "%zu", results.size());
-            ImFont* badge_font = gui::ui_bold_font ? gui::ui_bold_font : ImGui::GetFont();
-            const float bw = badge_font->CalcTextSizeA(11.5f, FLT_MAX, 0.f, count_badge).x + 12.f;
-            right_reserved = 30.f + bw + 6.f;
-        }
-        else if (!state.search_active && width >= 200.f)
-        {
-            right_reserved = 34.f;
-        }
-
-        ImGui::SetCursorScreenPos({position.x + 30.f, position.y});
         ImGui::PushFont(gui::ui_font ? gui::ui_font : ImGui::GetFont());
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.f, std::max(0.f, (height - ImGui::GetFontSize()) * 0.5f)));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(30.f, std::max(0.f, (height - ImGui::GetFontSize()) * 0.5f)));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
         ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(primary));
@@ -72,59 +64,65 @@
             ImGui::SetKeyboardFocusHere();
             state.focus_search = false;
         }
-        ImGui::SetNextItemWidth(std::max(40.f, width - 30.f - right_reserved));
+        ImGui::SetNextItemWidth(width);
+        const float size=ImGui::GetFontSize();
+        auto* font=ImGui::GetFont();
+        ImGui::PushID(state.search_revision);
         const bool submitted = ImGui::InputTextWithHint("##module_search", "Search modules...", state.search, IM_ARRAYSIZE(state.search),
-            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCompletion | ImGuiInputTextFlags_CallbackAlways,
-            search_completion_callback, completion);
-        state.search_input_id = ImGui::GetItemID();
+            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCompletion,
+            search_completion_callback, completion.data());
+        ImGui::PopID();
         state.search_active = ImGui::IsItemActive();
-        if (!state.search_active)
-        {
-            state.search_completion_pending = false;
-            state.search_completion_active = false;
-        }
         ImGui::PopStyleColor(3);
         ImGui::PopStyleVar(2);
         ImGui::PopFont();
 
-        // Crisp vector search icon
-        const ImVec2 icon_c(position.x + 16.f, position.y + height * 0.5f - 0.5f);
-        const ImU32 icon_col = state.search_active ? accent_hover : (hovered ? secondary : muted);
-        draw->AddCircle(icon_c, 4.4f, icon_col, 16, 1.5f);
-        draw->AddLine(ImVec2(icon_c.x + 3.1f, icon_c.y + 3.1f),
-            ImVec2(icon_c.x + 6.4f, icon_c.y + 6.4f), icon_col, 1.5f);
+        const size_t typed=std::strlen(state.search);
+        if(before!=state.search){
+            fx.edit=now;
+            fx.accepted=fx.completion_frame==ImGui::GetFrameCount() && typed>before.size();
+            // Only highlight appended text. Leave cursor movement and selection
+            // rendering entirely to InputText, including multibyte characters.
+            fx.prefix=typed>before.size() && (fx.accepted ||
+                std::memcmp(before.data(),state.search,before.size())==0) ? before.size() : typed;
+        }
+        const float edit=progress(fx.edit,fx.accepted ? .32f : .18f);
+        const float pulse=(1-edit)*(1-edit);
+        const ImVec2 lens(position.x+16,position.y+height*.5f-1);
+        const auto lens_color=blend(hovered?secondary:muted,primary,fx.focus);
+        const float radius=4.6f+fx.focus+1.1f*pulse;
+        draw->AddCircle(lens,radius,lens_color,20,1.5f);
+        draw->AddLine({lens.x+radius*.7f,lens.y+radius*.7f},{lens.x+radius+2,lens.y+radius+2},lens_color,1.5f);
 
-        if (has_query)
-        {
-            ImFont* badge_font = gui::ui_bold_font ? gui::ui_bold_font : ImGui::GetFont();
-            const ImVec2 bsz = badge_font->CalcTextSizeA(11.5f, FLT_MAX, 0.f, count_badge);
-            const float bw = bsz.x + 12.f;
-            const ImVec2 bmin(end.x - 28.f - bw - 4.f, position.y + (height - 18.f) * 0.5f);
-            const ImVec2 bmax(bmin.x + bw, bmin.y + 18.f);
-            draw->AddRectFilled(bmin, bmax, results.empty() ? IM_COL32(238, 96, 114, 34) : alpha(accent, 0.16f), 4.f);
-            gui::control_draw::centered_label(draw, badge_font, 11.5f, bmin, bmax,
-                results.empty() ? IM_COL32(240, 120, 134, 255) : accent_hover, count_badge, {3.f, 1.f});
-        }
-        else if (!state.search_active && width >= 200.f)
-        {
-            ImFont* key_font = gui::ui_bold_font ? gui::ui_bold_font : ImGui::GetFont();
-            const ImVec2 kmin(end.x - 26.f, position.y + (height - 18.f) * 0.5f);
-            const ImVec2 kmax(end.x - 8.f, kmin.y + 18.f);
-            draw->AddRectFilled(kmin, kmax, IM_COL32(255, 255, 255, 9), 4.f);
-            draw->AddRect(kmin, kmax, IM_COL32(255, 255, 255, 18), 4.f);
-            gui::control_draw::centered_label(draw, key_font, 11.f, kmin, kmax, muted, "/", {2.f, 1.f});
+        const float left=position.x+30;
+        const float baseline=position.y+std::floor((height-size)*.5f);
+        const float x=left+font->CalcTextSizeA(size,FLT_MAX,0,state.search).x;
+        if(state.search_active && pulse>0 && fx.prefix<typed && x<end.x-30){
+            const float start=left+font->CalcTextSizeA(size,FLT_MAX,0,state.search,state.search+fx.prefix).x;
+            const float stop=fx.accepted ? start+(x-start)*(1-pulse) : x;
+            const ImVec4 clip(start,position.y,stop,end.y);
+            if(stop>start)
+                draw->AddText(font,size,{left,baseline},alpha(primary,1-edit*edit),
+                    state.search,nullptr,0,&clip);
         }
 
-        // Clear button
-        ImGui::SetCursorScreenPos({end.x - 28.f, position.y});
-        if (ImGui::InvisibleButton("##clear_search", {28.f, height}))
-        {
-            if (has_query) clear_search();
-            state.focus_search = true;
+        const bool suggest=state.search_active && typed && typed<completion.size() &&
+            search_key(completion.c_str()).starts_with(search_key(state.search));
+        if(!suggest) fx.suggestion.clear();
+        else if(fx.suggestion!=completion || before!=state.search){
+            fx.suggestion=completion;
+            fx.hint=now;
         }
-        if (has_query)
+        if(suggest && x<end.x-30){
+            const float t=progress(fx.hint,.16f);
+            const float fade=1-(1-t)*(1-t);
+            const ImVec4 clip(position.x,position.y,end.x-30,end.y);
+            draw->AddText(font,size,{x+std::round(6*(1-fade)),baseline},
+                alpha(IM_COL32(215,206,243,155),fade),completion.c_str()+typed,nullptr,0,&clip);
+        }
+
+        if (state.search[0])
         {
-            const bool clear_hovered = ImGui::IsItemHovered();
             if (clear_hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             const ImVec2 c(end.x - 14.f, position.y + height * 0.5f);
             const ImU32 color = clear_hovered ? primary : muted;
@@ -132,28 +130,5 @@
             draw->AddLine(ImVec2(c.x - 3.2f, c.y + 3.2f), ImVec2(c.x + 3.2f, c.y - 3.2f), color, 1.35f);
         }
 
-        if (query_before != state.search)
-        {
-            state.search_selection = 0;
-            search_results();
-            state.search_completion_pending = false;
-            if (!completion_was_active)
-                state.search_completion_active = false;
-        }
-
-        if (!results.empty())
-        {
-            if (state.search_active && ImGui::IsKeyPressed(ImGuiKey_DownArrow))
-            {
-                state.search_selection = (state.search_selection + 1) % static_cast<int>(results.size());
-                state.reveal = results[static_cast<std::size_t>(state.search_selection)];
-            }
-            if (state.search_active && ImGui::IsKeyPressed(ImGuiKey_UpArrow))
-            {
-                state.search_selection = (state.search_selection + static_cast<int>(results.size()) - 1) % static_cast<int>(results.size());
-                state.reveal = results[static_cast<std::size_t>(state.search_selection)];
-            }
-            if (submitted)
-                open_search_result(results[static_cast<std::size_t>(state.search_selection)]);
-        }
+        return submitted;
     }

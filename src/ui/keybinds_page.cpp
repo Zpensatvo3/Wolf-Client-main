@@ -2,417 +2,360 @@
 #define NOMINMAX
 #endif
 #include "keybinds_page.hpp"
+#include "panel_motion.hpp"
+#include "../gui/control_draw.hpp"
 #include "keybinds_model.hpp"
-#include "keyboard_layout.hpp"
-#include "workspace_style.hpp"
+#include <imgui/imgui_internal.h>
 #include "../gui/gui.hpp"
 #include "../gui/ui_state.hpp"
 #include "../gui/widgets.hpp"
-#include "../gui/control_draw.hpp"
-#include "../gui/popup_controls.hpp"
-#include <algorithm>
-#include <array>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 
+namespace gui::keybinds_page
+{
 namespace
 {
-    namespace ws = gui::workspace_style;
-
-    struct runtime
-    {
-        int selected = 0;
-        char search[96]{};
-        bool focus_search = false;
-        std::string category;
-        std::array<float, 104> hover{}, selection{};
-        float reveal = 0.f;
-        int scroll_selected = 0;
-        std::string scroll_search;
-        std::string scroll_category;
+    using modules::hotkey;
+    using modules::hotkey_mode;
+    constexpr ImU32 white = IM_COL32(247,247,250,255), text = IM_COL32(206,206,212,255);
+    constexpr ImU32 red = IM_COL32(255,76,79,255), dim = IM_COL32(159,159,168,255);
+    constexpr const char* modes[] = {"Toggle","Hold","Set"};
+    struct editor_state {
+        modules::module* target = nullptr;
+        int slot = 0, frame = -1;
+        bool editing = false;
+        hotkey draft{};
+        double start = 0;
+        char search[80]{};
+        std::string hint;
     } state;
+    ImU32 accent = IM_COL32(156,82,255,255);
 
-    ImFont* regular() { return gui::ui_font ? gui::ui_font : ImGui::GetFont(); }
-    ImFont* bold() { return gui::ui_bold_font ? gui::ui_bold_font : ImGui::GetFont(); }
-
-    ImU32 accent_u32() { return gui::get_dynamic_color(); }
-    ImU32 tint(float alpha) { return ws::with_alpha(accent_u32(), alpha); }
-
-    std::string title(std::string value)
-    {
+    std::string title(const char* value) {
+        std::string s(value);
         bool next = true;
-        for (char& c : value)
-        {
-            if (next) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        for (char& c : s) {
+            if (next) c = char(std::toupper(static_cast<unsigned char>(c)));
             next = c == ' ';
         }
-        return value;
+        return s;
     }
-
-    void keyboard_deck(float width)
+    std::string label(int code) { return code ? platform::keys::label(code) : "Unbound"; }
+    void print(ImVec2 pos, float width, const std::string& s, ImU32 color=text, bool bold=false, float align=0, float size=16) {
+        auto* font = bold ? ui_bold_font : ui_font;
+        if (!font) font = ImGui::GetFont();
+        const auto extent = font->CalcTextSizeA(size,FLT_MAX,0,s.c_str());
+        auto* d = ImGui::GetWindowDrawList();
+        d->PushClipRect({pos.x,pos.y-14},{pos.x+width,pos.y+14},true);
+        d->AddText(font,size,{std::floor(pos.x+std::max(0.f,width-extent.x)*align),std::floor(pos.y-extent.y*.5f)},color,s.c_str());
+        d->PopClipRect();
+    }
+    void glyph(ImVec2 center, ImWchar code, ImU32 color) {
+        auto* d=ImGui::GetWindowDrawList();
+        if (code == 0xf2ed) control_draw::trash_icon(d, center, color);
+        else if (icon_font && icon_font->FindGlyphNoFallback(code)) {
+            char buf[5]{}; ImTextCharToUtf8(buf,code);
+            auto sz=icon_font->CalcTextSizeA(14,FLT_MAX,0,buf);
+            d->AddText(icon_font,14,{center.x-sz.x*.5f,center.y-sz.y*.5f},color,buf);
+        } else d->AddCircle(center,4,color);
+    }
+    bool button(const char* id, ImVec2 p, float w, float h, bool selected=false) {
+        ImGui::SetCursorScreenPos(p);
+        bool click=ImGui::InvisibleButton(id,{std::max(1.f,w),h});
+        bool over=ImGui::IsItemHovered();
+        if(over) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        auto* storage=ImGui::GetStateStorage();
+        auto key=ImGui::GetID(id);
+        float t=approach(storage->GetFloat(key),over || selected ? 1.f : 0.f,24.f);
+        if(t!=storage->GetFloat(key)) storage->SetFloat(key,t);
+        if(t>.01f) ImGui::GetWindowDrawList()->AddRectFilled(p,{p.x+w,p.y+h},IM_COL32(255,255,255,int(23*t)),9);
+        return click;
+    }
+    void stop() {
+        if (capturing_hotkey) reset_last_pressed_key();
+        capturing_hotkey=false;
+        state.hint.clear();
+    }
+    void begin(modules::module* m,int index) {
+        state.target=m;state.slot=index;state.hint.clear();
+        reset_last_pressed_key();
+        state.frame=ImGui::GetFrameCount();capturing_hotkey=true;
+    }
+    void erase(modules::module* m,int index) {
+        auto keys=m->bindings();
+        for(int j=index;j+1<int(keys.size());++j) keys[j]=keys[j+1];
+        keys.back()={};
+        m->set_bindings(keys);
+        state.draft={};
+        stop();
+    }
+    bool capture(modules::module* m,int index) {
+        if(!capturing_hotkey || state.target!=m || state.slot!=index) return false;
+        state.frame=ImGui::GetFrameCount();
+        const int key=get_last_pressed_key();
+        if(!key) return true;
+        reset_last_pressed_key();
+        if(key==VK_ESCAPE) { stop();return false; }
+        if(!platform::keys::binding_allowed(key) || key==menu_key) {
+            state.hint="Reserved";return true;
+        }
+        auto keys=m->bindings();
+        for(int i=0;i<int(keys.size());++i)
+            if(i!=index && keys[i].code==key) {state.hint="Already used";return true;}
+        if(!keys[index].code) keys[index]=state.draft;
+        keys[index].code=key;
+        m->set_bindings(keys);
+        stop();
+        return false;
+    }
+    void save(modules::module* m,int index,hotkey k) {
+        if(!k.code) {state.target=m;state.slot=index;state.draft=k;return;}
+        auto keys=m->bindings();
+        keys[index]=k;
+        m->set_bindings(keys);
+    }
+    int choice_panel(const char* id, ImVec2 lo, ImVec2 hi, const char* const* names,
+                     int count, int current, bool open)
     {
-        const auto layout = gui::keyboard_layout::measure(width - 20.f);
-        const float unit = layout.unit;
-        const float gap = gui::keyboard_layout::gap(unit);
-        const float deck_h = layout.height + 20.f + (layout.scroll ? 10.f : 0.f);
-
-        const ImVec2 deck_pos = ImGui::GetCursorScreenPos();
-        const ImVec2 deck_max(deck_pos.x + width, deck_pos.y + deck_h);
-        ws::surface_card(ImGui::GetWindowDrawList(), deck_pos, deck_max, 9.f, true);
-
-        ImGui::SetCursorScreenPos(ImVec2(deck_pos.x + 10.f, deck_pos.y + 10.f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
-        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6.f);
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
-        ImGui::SetNextWindowContentSize({layout.width, 0.f});
-        if (ImGui::BeginChild("##keyboard_layout", {width - 20.f, layout.height + (layout.scroll ? 10.f : 0.f)}, ImGuiChildFlags_None,
-            ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
-        {
-            const auto top = ImGui::GetCursorScreenPos();
-            const auto assigned = gui::keybinds_model::counts();
+        auto* storage = ImGui::GetStateStorage();
+        ImGui::PushID(id);
+        const auto key = ImGui::GetID("##opened");
+        ImGui::PopID();
+        if (open) {
+            storage->SetFloat(key, float(ImGui::GetTime()));
+            ImGui::OpenPopup(id);
+        }
+        if (!ImGui::IsPopupOpen(id)) return -1;
+        const float progress = panel_motion::opening_progress(storage->GetFloat(key));
+        const auto pos = panel_motion::beside(lo, hi, 152, 16.f + 34.f * count, progress);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {8,8});
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 14.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(11,11,14,255));
+        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(255,255,255,25));
+        int result = -1;
+        if (ImGui::BeginPopup(id, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar)) {
+            const auto p = ImGui::GetCursorScreenPos();
             auto* draw = ImGui::GetWindowDrawList();
-
-            for (std::size_t i = 0; i < std::size(platform::keys::keyboard); ++i)
-            {
-                const auto& key = platform::keys::keyboard[i];
-                const ImVec2 minimum(std::floor(top.x + key.x * unit), std::floor(top.y + key.y * unit));
-                const ImVec2 size(std::floor(key.w * unit - gap), std::floor(key.h * unit - gap));
-                const ImVec2 maximum(minimum.x + size.x, minimum.y + size.y);
-
-                ImGui::PushID(key.code);
-                ImGui::SetCursorScreenPos(minimum);
-                if (ImGui::InvisibleButton("##key", size))
-                    state.selected = key.code;
-                const bool hovered = ImGui::IsItemHovered();
-                const bool selected = state.selected == key.code;
-                const bool reserved = platform::keys::reserved_reason(key.code) != nullptr;
-                const bool bound = assigned[key.code] > 0;
-                if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-
-                state.hover[i] = gui::approach(state.hover[i], hovered ? 1.f : 0.f, 18.f);
-                state.selection[i] = gui::approach(state.selection[i], selected ? 1.f : 0.f, 18.f);
-                const float highlight = std::max(state.selection[i], state.hover[i] * 0.45f);
-
-                const ImU32 base_fill = reserved ? IM_COL32(15, 15, 19, 255) : IM_COL32(21, 21, 27, 255);
-                draw->AddRectFilled(minimum, maximum, base_fill, 5.f);
-                if (bound || highlight > 0.005f)
-                {
-                    const float fill_a = (bound ? 0.10f : 0.f) + 0.16f * highlight;
-                    draw->AddRectFilled(minimum, maximum, tint(fill_a), 5.f);
+            for (int i = 0; i < count; ++i) {
+                const float y = p.y + 34.f * i;
+                if (button(names[i], {p.x,y}, 136,34, i == current)) {
+                    result = i;
+                    ImGui::CloseCurrentPopup();
                 }
-                const ImU32 border = highlight > 0.02f
-                    ? tint(0.35f + highlight * 0.50f)
-                    : (bound ? tint(0.36f) : (reserved ? ws::hairline_soft : ws::hairline_strong));
-                draw->AddRect(minimum, maximum, border, 5.f, 0, selected ? 1.5f : 1.f);
-
-                const ImU32 legend_col = selected ? ws::text_primary
-                    : (reserved ? ws::text_muted : (bound ? ws::text_primary : ws::text_secondary));
-                gui::control_draw::centered_label(draw,
-                    gui::keyboard_layout::single_character(key) ? bold() : regular(),
-                    gui::keyboard_layout::font_size(key) - 0.5f, minimum, maximum, legend_col,
-                    gui::keyboard_layout::legend(key), {2.f, 2.f});
-
-                if (bound)
-                    draw->AddCircleFilled({maximum.x - 4.5f, minimum.y + 4.5f}, 2.0f, accent_u32(), 10);
-
-                if (hovered)
-                {
-                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(11.f, 8.f));
-                    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 7.f);
-                    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.05f, 0.05f, 0.07f, 0.98f));
-                    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.f, 1.f, 1.f, 0.14f));
-                    ImGui::BeginTooltip();
-                    {
-                        gui::typography::scoped_font tooltip_font(regular(), 13.5f);
-                        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 220.f);
-                        ImGui::PushFont(bold());
-                        ImGui::TextUnformatted(platform::keys::label(key.code).c_str());
-                        ImGui::PopFont();
-                        if (reserved) ImGui::TextDisabled("Reserved key");
-                        for (const auto* entry : modules::get_modules())
-                            if (gui::keybinds_model::visible(entry) && entry->get_keybind() == key.code)
-                                ImGui::TextUnformatted(title(entry->get_name()).c_str());
-                        ImGui::PopTextWrapPos();
-                    }
-                    ImGui::EndTooltip();
-                    ImGui::PopStyleColor(2);
-                    ImGui::PopStyleVar(2);
+                if (i == current) {
+                    const ImVec2 tick[]{{p.x+10,y+17},{p.x+14,y+21},{p.x+21,y+13}};
+                    draw->AddPolyline(tick,3,white,0,1.6f);
                 }
-                ImGui::PopID();
+                print({p.x+32,y+17},100,names[i],i == current ? white : text,false,0,15);
             }
-            ImGui::SetCursorScreenPos(top);
-            ImGui::Dummy({layout.width, layout.height});
+            panel_motion::animate_popup(progress,pos);
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(3);
+        return result;
+    }
+    bool choice(const char* id,ImVec2 p,float w,float h,const char* const* names,int count,int& current) {
+        const bool open = button(id,p,w,h);
+        print({p.x+5,p.y+h*.5f},w-22,names[current]);
+        const float x=p.x+w-12,y=p.y+h*.5f;
+        auto* d=ImGui::GetWindowDrawList();
+        d->AddLine({x-4,y-2},{x,y+2},dim,1.4f);
+        d->AddLine({x,y+2},{x+4,y-2},dim,1.4f);
+        const int picked = choice_panel(id,p,{p.x+w,p.y+h},names,count,current,open);
+        if (picked < 0 || picked == current) return false;
+        current = picked;
+        return true;
+    }
+    std::string capture_text() {
+        if(!state.hint.empty()) return state.hint;
+        return "Press a key";
+    }
+    void table(modules::module* only, ImVec2 pos, float width,float height) {
+        const float space=std::max(100.f,width-44);
+        const float col[]={0,.28f,.47f,.65f,.84f,1};
+        const char* headers[]={"Feature","Key","Mode","Visibility","New Value"};
+        auto* d=ImGui::GetWindowDrawList();
+        d->AddRectFilled(pos,{pos.x+width,pos.y+height},IM_COL32(6,6,9,148),16);
+        for(int i=0;i<5;++i) print({pos.x+space*col[i],pos.y+30},space*(col[i+1]-col[i]),headers[i],white,true,.5f,width<640?13.f:16.f);
+        ImGui::SetCursorScreenPos({pos.x,pos.y+51});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{0,0});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{0,0});
+        if(ImGui::BeginChild("##hotkey_rows",{width,height-54},false,ImGuiWindowFlags_NoScrollbar)) {
+            int rows=0;
+            auto row=[&](modules::module* m,int index) {
+                ImGui::PushID(m);ImGui::PushID(index);
+                auto p=ImGui::GetCursorScreenPos();
+                ImGui::Dummy({width,42});
+                const bool active=capture(m,index);
+                auto k=m->bindings()[index];
+                const float y=p.y+19;
+                const auto x=[&](int i){return p.x+space*col[i];};
+                const auto w=[&](int i){return space*(col[i+1]-col[i]);};
+                print({x(0)+4,y},w(0)-8,title(m->get_name()),text,false,.5f,15);
+                if(button("key",{x(1),p.y+2},w(1),34,active)) {state.draft=k;begin(m,index);}
+                print({x(1),y},w(1),active?capture_text():label(k.code),active?accent:text,false,.5f,15);
+                int mode=int(k.mode),visible=k.visible?0:1,value=k.value?0:1;
+                const char* vis[]={"Visible","Hidden"};
+                const char* values[]={"On","Off"};
+                ImGui::BeginDisabled(!k.code);
+                if(choice("mode",{x(2),p.y+2},w(2)-4,34,modes,3,mode)) {k.mode=hotkey_mode(mode);save(m,index,k);}
+                if(choice("vis",{x(3),p.y+2},w(3)-4,34,vis,2,visible)) {k.visible=!visible;save(m,index,k);}
+                if(k.mode==hotkey_mode::set && choice("value",{x(4),p.y+2},w(4),34,values,2,value)) {k.value=!value;save(m,index,k);}
+                ImGui::EndDisabled();
+                if(k.code) {
+                    if(button("trash",{x(5)+4,p.y+2},34,34)) erase(m,index);
+                    glyph({x(5)+21,y},0xf2ed,ImGui::IsItemHovered()?red:dim);
+                }
+                ImGui::SetCursorScreenPos(p);ImGui::Dummy({width,42});
+                ImGui::PopID();ImGui::PopID();++rows;
+            };
+            auto draw_module=[&](modules::module* m) {
+                const auto keys=m->bindings();
+                for(int i=0;i<int(keys.size());++i) if(keys[i].code) row(m,i);
+            };
+            if(only) draw_module(only);
+            else for(auto* m:keybinds_model::filtered(state.search,"")) draw_module(m);
+            if(!rows) ImGui::TextDisabled("%s", !only && state.search[0] ? "No matches" : "No hotkeys assigned");
         }
         ImGui::EndChild();
-        ImGui::PopStyleColor();
         ImGui::PopStyleVar(2);
-
-        ImGui::SetCursorScreenPos(ImVec2(deck_pos.x, deck_max.y + 12.f));
     }
 
-    void search_field(float width)
-    {
-        const auto minimum = ImGui::GetCursorScreenPos();
-        const float height = ImGui::GetFrameHeight();
-        const float icon_width = 30.f;
-        const ImVec2 maximum(minimum.x + width, minimum.y + height);
-        auto* draw = ImGui::GetWindowDrawList();
-        const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
-            ImGui::IsMouseHoveringRect(minimum, maximum);
-        draw->AddRectFilled(minimum, maximum,
-            ImGui::GetColorU32(hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), ImGui::GetStyle().FrameRounding);
-        draw->AddRect(minimum, maximum, ws::hairline, ImGui::GetStyle().FrameRounding);
-
-        ImGui::BeginGroup();
-        if (state.focus_search) { ImGui::SetKeyboardFocusHere(); state.focus_search = false; }
-        const bool icon_clicked = hovered && ImGui::GetMousePos().x >= maximum.x - icon_width &&
-            ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.f, 0.f, 0.f, 0.f));
-        ImGui::SetNextItemWidth(std::max(40.f, width - icon_width));
-        ImGui::InputTextWithHint("##module_search", "Filter modules to bind...", state.search, IM_ARRAYSIZE(state.search));
-        const bool active = ImGui::IsItemActive();
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
-        if (icon_clicked) state.focus_search = true;
-
-        const ImU32 color = active ? accent_u32() : ws::text_muted;
-        const ImVec2 center(maximum.x - icon_width * 0.5f - 1.f, minimum.y + height * 0.5f - 1.f);
-        draw->AddCircle(center, 4.3f, color, 16, 1.4f);
-        draw->AddLine({center.x + 3.f, center.y + 3.f}, {center.x + 6.5f, center.y + 6.5f}, color, 1.4f);
-        if (active) draw->AddRect(minimum, maximum, tint(0.55f), ImGui::GetStyle().FrameRounding);
-        ImGui::SameLine(0.f, 0.f);
-        ImGui::Dummy({icon_width, height});
-        ImGui::EndGroup();
-    }
-
-    void assignment_panel(float width, float height)
-    {
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
-        const ImVec2 max_p(pos.x + width, pos.y + height);
-        ws::surface_card(ImGui::GetWindowDrawList(), pos, max_p, 9.f, false);
-
-        ImGui::SetCursorScreenPos(ImVec2(pos.x + 14.f, pos.y + 14.f));
-        const float inner_w = std::max(1.f, width - 28.f);
-        const float inner_h = std::max(1.f, height - 28.f);
-
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
-        if (ImGui::BeginChild("##keybind_picker", {inner_w, inner_h}, ImGuiChildFlags_None,
-            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
-        {
-            if (!state.selected)
-            {
-                auto* draw = ImGui::GetWindowDrawList();
-                const ImVec2 p = ImGui::GetCursorScreenPos();
-                const float cy = p.y + std::max(18.f, inner_h * 0.34f);
-                const char* headline = "Select a key above to manage its bindings";
-                const char* sub = "Accent-lit keys have assignments. Esc, Insert, End and Windows keys are reserved.";
-                const ImVec2 hsz = bold()->CalcTextSizeA(14.5f, FLT_MAX, 0.f, headline);
-                const ImVec2 ssz = regular()->CalcTextSizeA(12.5f, FLT_MAX, inner_w - 24.f, sub);
-                draw->AddText(bold(), 14.5f, ImVec2(p.x + std::max(0.f, (inner_w - hsz.x) * 0.5f), cy), ws::text_primary, headline);
-                draw->AddText(regular(), 12.5f, ImVec2(p.x + std::max(0.f, (inner_w - ssz.x) * 0.5f), cy + 24.f),
-                    ws::text_muted, sub, nullptr, inner_w - 24.f);
-            }
-            else
-            {
-                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * std::max(0.15f, state.reveal));
-                auto* draw = ImGui::GetWindowDrawList();
-                const ImVec2 top = ImGui::GetCursorScreenPos();
-
-                // Selected key badge + assigned summary
-                const auto selected_label = platform::keys::label(state.selected);
-                const float badge_w = std::max(44.f, bold()->CalcTextSizeA(13.f, FLT_MAX, 0.f, selected_label.c_str()).x + 18.f);
-                const ImVec2 bmin(top.x, top.y);
-                const ImVec2 bmax(top.x + badge_w, top.y + 24.f);
-                draw->AddRectFilled(bmin, bmax, tint(0.16f), 5.f);
-                draw->AddRect(bmin, bmax, tint(0.48f), 5.f);
-                gui::control_draw::centered_label(draw, bold(), 13.f, bmin, bmax, ws::text_primary, selected_label.c_str(), {4.f, 2.f});
-
-                std::string assignments;
-                for (const auto* entry : modules::get_modules())
-                {
-                    if (!gui::keybinds_model::visible(entry) || entry->get_keybind() != state.selected) continue;
-                    if (!assignments.empty()) assignments += ", ";
-                    assignments += title(entry->get_name());
-                }
-
-                const char* reason = platform::keys::reserved_reason(state.selected);
-                const ImVec4 clip(top.x + badge_w + 10.f, top.y, top.x + inner_w, top.y + 24.f);
-                draw->AddText(regular(), 13.f, ImVec2(top.x + badge_w + 10.f, top.y + 4.f),
-                    reason ? ws::danger_col : (assignments.empty() ? ws::text_muted : ws::text_secondary),
-                    reason ? reason : (assignments.empty() ? "Unassigned key" : assignments.c_str()),
-                    nullptr, 0.f, &clip);
-                ImGui::Dummy({inner_w, 28.f});
-                if (ImGui::IsItemHovered() && !assignments.empty())
-                    ImGui::SetTooltip("%s", assignments.c_str());
-
-                const bool narrow = inner_w < 360.f;
-                const float category_w = narrow ? inner_w : 168.f;
-                search_field(narrow ? inner_w : inner_w - category_w - 8.f);
-                if (!narrow) ImGui::SameLine(0.f, 8.f);
-                ImGui::SetNextItemWidth(category_w);
-                const auto cat_min = ImGui::GetCursorScreenPos();
-                const bool cat_hov = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(cat_min,
-                    {cat_min.x + category_w, cat_min.y + ImGui::GetFrameHeight()});
-                const auto cat_bg = ImGui::GetStyleColorVec4(cat_hov ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
-                {
-                    gui::popup_controls::style category_popup_style(true);
-                    ImGui::PushStyleColor(ImGuiCol_Button, cat_bg);
-                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, cat_bg);
-                    const bool category_open = ImGui::BeginCombo("##category",
-                        state.category.empty() ? "All categories" : state.category.c_str());
-                    ImGui::PopStyleColor(2);
-                    if (category_open)
-                    {
-                        if (gui::popup_controls::choice("##all_categories", "All categories", state.category.empty(),
-                            regular(), gui::get_dynamic_color().Value))
-                            state.category.clear();
-                        for (const auto& category : gui::keybinds_model::categories())
-                            if (gui::popup_controls::choice(category.c_str(), category.c_str(), state.category == category,
-                                regular(), gui::get_dynamic_color().Value))
-                                state.category = category;
-                        ImGui::EndCombo();
-                    }
-                }
-
-                ImGui::Dummy({0.f, 4.f});
-                const auto list = gui::keybinds_model::filtered(state.search, state.category);
-                const float list_h = std::max(40.f, ImGui::GetContentRegionAvail().y);
-
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
-                if (ImGui::BeginChild("##module_selection", {inner_w, list_h}, ImGuiChildFlags_None,
-                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
-                {
-                    const bool reset_scroll = state.scroll_selected != state.selected ||
-                        state.scroll_search != state.search ||
-                        state.scroll_category != state.category;
-                    if (reset_scroll)
-                    {
-                        state.scroll_selected = state.selected;
-                        state.scroll_search = state.search;
-                        state.scroll_category = state.category;
-                    }
-                    ws::smooth_scroll(gui::ui_state::get_preferences().reduce_motion, false, reset_scroll);
-                    std::string current_cat;
-                    for (auto* entry : list)
-                    {
-                        const auto cat = gui::keybinds_model::category(*entry);
-                        if (current_cat != cat)
-                        {
-                            if (!current_cat.empty()) ImGui::Dummy({0.f, 4.f});
-                            current_cat = std::string(cat);
-                            ImGui::GetWindowDrawList()->AddText(bold(), 11.5f, ImGui::GetCursorScreenPos(), ws::text_muted, current_cat.c_str());
-                            ImGui::Dummy({inner_w, 18.f});
-                        }
-                        ImGui::PushID(entry->get_id());
-                        const ImVec2 p = ImGui::GetCursorScreenPos();
-                        const float row_w = ImGui::GetContentRegionAvail().x;
-                        constexpr float row_h = 36.f;
-                        const bool is_assigned = entry->get_keybind() == state.selected;
-
-                        ImGui::BeginDisabled(reason != nullptr && !is_assigned);
-                        const bool clicked = ImGui::InvisibleButton("##assign", {std::max(1.f, row_w - 36.f), row_h});
-                        const bool hov = ImGui::IsItemHovered();
-                        if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-
-                        auto* rdraw = ImGui::GetWindowDrawList();
-                        gui::list_row_background(p, {p.x + row_w, p.y + row_h}, hov, is_assigned);
-
-                        const auto mod_name = title(entry->get_name());
-                        const ImVec4 nclip(p.x + 12.f, p.y, p.x + std::max(24.f, row_w - 190.f), p.y + row_h);
-                        rdraw->AddText(bold(), 13.5f, {p.x + 12.f, p.y + 10.f}, ws::text_primary, mod_name.c_str(), nullptr, 0.f, &nclip);
-
-                        const auto binding = platform::keys::label(entry->get_keybind());
-                        gui::control_draw::centered_label(rdraw, regular(), 12.5f,
-                            {p.x + row_w - 186.f, p.y}, {p.x + row_w - 104.f, p.y + row_h},
-                            entry->get_keybind() ? ws::text_secondary : ws::text_muted, binding.c_str(), {3.f, 2.f});
-
-                        const ImVec2 act_min(p.x + row_w - 100.f, p.y + 5.f);
-                        const ImVec2 act_max(p.x + row_w - 38.f, p.y + row_h - 5.f);
-                        rdraw->AddRectFilled(act_min, act_max,
-                            is_assigned ? tint(0.18f) : IM_COL32(255, 255, 255, hov ? 16 : 9), 5.f);
-                        gui::control_draw::centered_label(rdraw, bold(), 12.f, act_min, act_max,
-                            is_assigned ? accent_u32() : ws::text_primary, is_assigned ? "Unbind" : "Bind", {2.f, 1.f});
-
-                        if (clicked)
-                        {
-                            if (is_assigned) gui::keybinds_model::clear(*entry);
-                            else gui::keybinds_model::assign(*entry, state.selected);
-                        }
-                        ImGui::EndDisabled();
-
-                        ImGui::SetCursorScreenPos({p.x + row_w - 33.f, p.y + 3.f});
-                        ImGui::BeginDisabled(entry->get_keybind() == 0);
-                        if (gui::icon_action("##clear_binding", "\xEF\x80\x8D", "x", "Remove binding", true))
-                        {
-                            gui::keybinds_model::clear(*entry);
-                        }
-                        ImGui::EndDisabled();
-                        ImGui::SetCursorScreenPos({p.x, p.y + row_h + 4.f});
-                        ImGui::PopID();
-                    }
-                    if (!list.empty()) ImGui::Dummy({0.f, 0.f});
-                    if (list.empty())
-                    {
-                        ImGui::Dummy({0.f, 10.f});
-                        ImGui::TextDisabled("No matching modules.");
-                    }
-                }
-                ImGui::EndChild();
-                ImGui::PopStyleVar();
-
-
-                ImGui::PopStyleVar();
-            }
+    void modal(modules::module* m,const ImGuiViewport& view) {
+        if(!ImGui::IsPopupOpen("All Hotkeys"))return;
+        int n=0;
+        for(auto k:m->bindings())if(k.code)++n;
+        float width=std::min(1080.f,view.WorkSize.x-24);
+        float height=std::min(view.WorkSize.y-12,258.f+42*std::max(0,n-1));
+        ImGui::SetNextWindowPos(view.GetWorkCenter(),ImGuiCond_Always,{.5f,.5f});
+        ImGui::SetNextWindowSize({width,height});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,22);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg,IM_COL32(16,16,20,245));
+        ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg,IM_COL32(0,0,0,30));
+        if(ImGui::BeginPopupModal("All Hotkeys",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove)) {
+            auto p=ImGui::GetWindowPos();
+            print({p.x,p.y+27},width,"All Hotkeys",white,true,.5f,18);
+            if(button("close",{p.x+width-46,p.y+9},34,34) ||
+               (!capturing_hotkey && ImGui::IsKeyPressed(ImGuiKey_Escape,false))) {stop();ImGui::CloseCurrentPopup();}
+            control_draw::close_button_icon({p.x+width-29,p.y+26});
+            print({p.x+38,p.y+69},width-76,std::string(keybinds_model::category(*m))+"   >   "+title(m->get_name()),dim,false,0,15);
+            if(height>145) table(m,{p.x+23,p.y+84},width-46,std::max(56.f,height-132));
+            ImGui::EndPopup();
         }
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar();
     }
 }
 
-void gui::keybinds_page::reset() { state = {}; }
-
-void gui::keybinds_page::render()
-{
-    typography::scoped_font workspace_font(regular(), 14.f);
-    ImGui::PushID("keybinds_workspace");
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f, 7.f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 7.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.f, 6.f));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(.052f, .052f, .068f, 1.f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(.078f, .078f, .102f, 1.f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(.095f, .095f, .125f, 1.f));
-    ImGui::PushStyleColor(ImGuiCol_CheckMark, gui::get_dynamic_color().Value);
-
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const ImVec2 top = ImGui::GetCursorScreenPos();
-    auto* draw = ImGui::GetWindowDrawList();
-
-    // Top control strip: Keyboard heading + bound count
-    int bound_total = 0;
-    for (int c : gui::keybinds_model::counts()) bound_total += c;
-    char stat_buf[32]{};
-    std::snprintf(stat_buf, sizeof(stat_buf), "%d bound", bound_total);
-
-    draw->AddText(bold(), 13.f, ImVec2(top.x + 2.f, top.y + 6.f), ws::text_primary, "KEYBOARD LAYOUT");
-    const float lbl_w = bold()->CalcTextSizeA(13.f, FLT_MAX, 0.f, "KEYBOARD LAYOUT").x;
-    ws::badge(draw, bold(), 11.f, ImVec2(top.x + lbl_w + 12.f, top.y + 13.f),
-        stat_buf, bound_total > 0 ? accent_u32() : ws::text_muted,
-        bound_total > 0 ? tint(0.14f) : IM_COL32(255, 255, 255, 9),
-        bound_total > 0 ? tint(0.35f) : ws::hairline);
-
-    if (avail.x >= 380.f)
-        draw->AddText(regular(), 12.5f, ImVec2(top.x + avail.x - 100.f,top.y + 6.f), ws::text_secondary,"Private cloud");
-    ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + 34.f));
-    keyboard_deck(avail.x);
-
-    state.reveal = gui::approach(state.reveal, state.selected ? 1.f : 0.f, 18.f);
-    const float remaining_h = std::max(120.f, avail.y - (ImGui::GetCursorScreenPos().y - top.y));
-    assignment_panel(avail.x, remaining_h);
-
-    ImGui::PopStyleColor(5);
+void menu(modules::module* m, ImVec2 anchor, bool open, ImU32 color) {
+    if(open) {
+        stop();state.editing=false;state.slot=0;state.draft={};state.start=ImGui::GetTime();
+        ImGui::OpenPopup("##bindings");
+    }
+    if(!ImGui::IsPopupOpen("##bindings"))return;
+    accent=color;
+    const auto& v=*ImGui::GetMainViewport();
+    const float width=std::min(264.f,v.WorkSize.x-16);
+    const float height=std::min(192.f,v.WorkSize.y-16);
+    const float pitch=(height-16.f)/4.f;
+    const float row=pitch-4.f;
+    const float x=std::clamp(anchor.x-34,v.WorkPos.x+8,v.WorkPos.x+v.WorkSize.x-width-8);
+    const float bottom=v.WorkPos.y+v.WorkSize.y-height-8;
+    const float offset=ui_state::get_preferences().reduce_motion?0.f:8.f*std::pow(std::max(0.f,1.f-float(ImGui::GetTime()-state.start)/.16f),3.f);
+    const float y=std::clamp((anchor.y>bottom?anchor.y-height-38:anchor.y)-offset,v.WorkPos.y+8,bottom);
+    ImGui::SetNextWindowPos({x,y});
+    ImGui::SetNextWindowSize({width,height});
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding,16);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize,0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{8,8});
+    ImGui::PushStyleColor(ImGuiCol_PopupBg,IM_COL32(16,16,20,250));
+    if(ImGui::BeginPopup("##bindings",ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)) {
+        auto* d=ImGui::GetWindowDrawList();
+        auto pos=ImGui::GetWindowPos();
+        const float left=pos.x+8,right=pos.x+width-8;
+        auto cy=[&](int i){return pos.y+8+pitch*(i+.5f);};
+        auto action=[&](int i,const std::string& name,ImWchar code,bool active=false,bool disabled=false) {
+            ImGui::PushID(i);
+            const bool hit=!disabled && button("##action",{left,cy(i)-row*.5f},width-16,row,active);
+            auto tint=disabled?dim:i==3?red:text;
+            glyph({left+20,cy(i)},code,tint);
+            print({left+42,cy(i)},width-78,name,tint);
+            ImGui::PopID();
+            return hit;
+        };
+        auto keys=m->bindings();
+        if(!state.editing) {
+            const auto& first=keys.front();
+            int next=0;
+            while(next<int(keys.size()) && keys[next].code)++next;
+            const bool edit=action(0,std::string(modes[int(first.mode)])+" \""+label(first.code)+"\"",0xf11c);
+            print({right-25,cy(0)},24,">",dim,false,.5f);
+            if(action(1,"All Hotkeys",0xf03a)) ImGui::OpenPopup("All Hotkeys");
+            const bool add=action(2,"New Hotkey",0xf055,false,next==int(keys.size()));
+            if(next==int(keys.size()))print({right-46,cy(2)},36,"4/4",dim,false,1,13);
+            if(action(3,"Reset",0xf0e2)) {m->set_bindings({});ImGui::CloseCurrentPopup();}
+            if(edit || add) {
+                state.slot=add?next:0;
+                state.editing=true;state.draft={};
+                state.target=m;
+            }
+            modal(m,v);
+        } else {
+            const int i=state.slot;
+            const bool listening=capture(m,i);
+            auto k=m->bindings()[i];
+            if(!k.code)k=state.draft;
+            if(action(0,"Key",0xf11c,listening)) begin(m,i);
+            auto key=listening?capture_text():label(k.code);
+            const float pill=std::min(width-88.f,(ui_font?ui_font:ImGui::GetFont())->CalcTextSizeA(15,FLT_MAX,0,key.c_str()).x+18);
+            d->AddRectFilled({right-10-pill,cy(0)-12},{right-10,cy(0)+12},listening?accent:IM_COL32(255,255,255,21),7);
+            print({right-10-pill,cy(0)},pill,key,white,false,.5f,15);
+            // Keep the value beside Mode so Delete always owns its full row.
+            const char* options[]={"Toggle","Hold","Set On","Set Off"};
+            const int mode=k.mode==hotkey_mode::set ? (k.value?2:3) : int(k.mode);
+            const bool open_mode = action(1,"Mode",0xf1de);
+            const bool expanded = open_mode || ImGui::IsPopupOpen("##mode");
+            d->AddRectFilled({right-99,cy(1)-13},{right-10,cy(1)+13},IM_COL32(255,255,255,21),7);
+            print({right-97,cy(1)},64,options[mode],white,false,.5f,15);
+            const float dy = expanded ? -2.f : 2.f;
+            d->AddLine({right-28,cy(1)-dy},{right-24,cy(1)+dy},dim,1.5f);
+            d->AddLine({right-24,cy(1)+dy},{right-20,cy(1)-dy},dim,1.5f);
+            const int picked = choice_panel("##mode",{pos.x,cy(1)-25},{pos.x+width,cy(1)+25},options,4,mode,open_mode);
+            if (picked >= 0) {
+                k.mode = picked < 2 ? hotkey_mode(picked) : hotkey_mode::set;
+                k.value = picked != 3;
+                save(m,i,k);
+            }
+            if(action(2,"Visible",0xf06e)) {k.visible=!k.visible;save(m,i,k);}
+            auto* storage=ImGui::GetStateStorage();
+            auto id=ImGui::GetID("##visibility");
+            float t=approach(storage->GetFloat(id,float(k.visible)),float(k.visible),22);
+            storage->SetFloat(id,t);
+            d->AddRectFilled({right-41,cy(2)-8},{right-10,cy(2)+8},t>.5f?accent:IM_COL32(60,60,66,255),8);
+            d->AddCircleFilled({right-33+15*t,cy(2)},6.5f,white,24);
+            if(action(3,"Delete",0xf2ed)) {erase(m,i);ImGui::CloseCurrentPopup();}
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor();
     ImGui::PopStyleVar(3);
-    ImGui::PopID();
+}
+
+void render() {
+    const auto pos=ImGui::GetCursorScreenPos(), size=ImGui::GetContentRegionAvail();
+    if(size.x<120 || size.y<120)return;
+    const float sw=std::min(240.f,size.x*.45f);
+    print({pos.x+16,pos.y+22},size.x-sw-22,"All Hotkeys",white,true,0,18);
+    ImGui::SetCursorScreenPos({pos.x+size.x-sw,pos.y+6});
+    ImGui::SetNextItemWidth(sw);
+    ImGui::InputTextWithHint("##module_search","Search features",state.search,sizeof(state.search));
+    table(nullptr,{pos.x,pos.y+50},size.x,size.y-50);
+}
+void finish_frame() {
+    if(capturing_hotkey && state.frame < ImGui::GetFrameCount())stop();
+}
+void reset() { stop();state={}; }
 }

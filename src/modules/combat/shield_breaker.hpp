@@ -15,7 +15,7 @@ public:
     void on_enable(::cache&) override { generation_.fetch_add(1,std::memory_order_acq_rel); }
     void on_disable(::cache&) override { generation_.fetch_add(1,std::memory_order_acq_rel); }
     void render_options() override;
-    float get_options_height() override { return 360.f; }
+    float get_options_height() override { return 210.f; }
     void visit_config(config_visitor& v) override {
         if (settings_.visit(v,module_settings::shield_breaker::schema())) generation_.fetch_add(1,std::memory_order_acq_rel);
     }

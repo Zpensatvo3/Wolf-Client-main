@@ -20,8 +20,8 @@ namespace modules {
     void module::on_enable(::cache&) {}
     void module::on_disable(::cache&) {}
     const char* module::get_id() const { return id_storage.c_str(); }
-    int module::get_keybind() const { return keybind; }
-    void module::set_keybind(int value) { keybind = value; }
+    int module::get_keybind() const { return bindings()[0].code; }
+    void module::set_keybind(int value) { hotkeys keys{}; keys[0].code=value; set_bindings(keys); }
     std::string module::export_config_settings() const { return serialize_config_fields(const_cast<module&>(*this)); }
     bool module::validate_config_settings(const std::string& text) const { return validate_config_fields(const_cast<module&>(*this), text); }
     bool module::apply_config_settings(const std::string& text) { return deserialize_config_fields(*this, text); }
@@ -210,11 +210,16 @@ int main()
     const std::string modern_click = R"({"id":"click_aim_assist","enabled":false,"keybind":67,"settings":{"mode":1,"blatant_strength":0.6}})";
     assert(modules::apply_public_config("{\"modules\":[" + modern_click + "," + old_click_legit + "," + old_click_blatant + "]}", message));
     assert(!click.enabled && click.get_keybind() == 67 && click.settings.read().mode == 1 && click.settings.read().blatant_strength == .6f);
+    assert(click.settings.read().blatant().deadzone==.5f);
+    assert(click.apply_config_settings(R"({"blatant_deadzone":0.8,"blatant_slowdown_strength":89,"blatant_slowdown_radius":12,"blatant_minimum_speed":8,"blatant_slowdown_curve":2})"));
     const auto click_export = modules::export_public_config();
     assert(click_export.find("legit_click_aim_assist") == std::string::npos);
     assert(click_export.find("blatant_click_aim_assist") == std::string::npos);
     assert(modules::apply_public_config(click_export, message));
     assert(modules::export_public_config() == click_export);
+    const auto adjusted=click.settings.read().blatant();
+    assert(adjusted.deadzone==.8f && adjusted.slowdown_strength==89 && adjusted.slowdown_radius==12);
+    assert(adjusted.minimum_speed==8 && adjusted.slowdown_curve==2);
     for (const auto invalid_settings : {R"({"mode":2})", R"({"legit_aim_point":3})", R"({"blatant_aim_point":99})", R"({"blatant_strength":"bad"})"}) {
         assert(!modules::apply_public_config(std::string(R"({"modules":[{"id":"sample","enabled":true,"keybind":1,"settings":{"count":99}},{"id":"click_aim_assist","enabled":true,"keybind":65,"settings":)") + invalid_settings + "}]}", message));
         assert(modules::export_public_config() == click_export);
@@ -230,7 +235,12 @@ int main()
             ++visible;
             assert(std::string(field.key) == "mode" || std::string(field.key).starts_with(mode ? "blatant_" : "legit_"));
         }
-        assert(visible == (mode ? 8 : 7));
+        assert(visible == (mode ? 14 : 7));
+        c.blatant_slowdown=false;
+        visible=0;
+        for (const auto& field : click_aim::config::schema())
+            if (!field.condition || field.condition(c)) ++visible;
+        assert(visible == (mode ? 10 : 7));
     }
     std::locale::global(original_locale);
     std::cout << "Plain configs: legacy reads, strict JSON, Unicode, stable IDs, validation and failure rollback passed\n";

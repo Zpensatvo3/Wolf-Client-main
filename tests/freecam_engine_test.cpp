@@ -1,3 +1,4 @@
+#include "../src/services/game/terrain_visibility.hpp"
 #include "../src/modules/misc/freecam_engine.hpp"
 #include <cassert>
 #include <cmath>
@@ -15,6 +16,24 @@ namespace
 int main()
 {
     using namespace modules::freecam_logic;
+
+    using services::game::terrain_owner;
+    for (bool original : {false, true})
+    {
+        for (auto first : {terrain_owner::freecam, terrain_owner::xray})
+        {
+            const auto second = first == terrain_owner::freecam ? terrain_owner::xray : terrain_owner::freecam;
+            services::game::terrain_visibility visibility;
+            assert(!visibility.update(first, true, original));
+            assert(visibility.update(first, false, false) == original);
+            assert(!visibility.update(first, true, original));
+            assert(!visibility.update(first, true, false));
+            assert(!visibility.update(second, true, false));
+            assert(!visibility.update(first, false, false));
+            assert(!visibility.update(second, true, true));
+            assert(visibility.update(second, false, false) == original);
+        }
+    }
 
     engine eng;
     config cfg;

@@ -119,6 +119,25 @@ public final class AutoTotemBridgeTest {
         }
         c=setup(true); totem(c,9); b=new Bridge(); arm(b,false); b.stop(); tick();
         check(c.field_1761.clicks==0,"stop detaches event callback");
+        int[] jitterValues=new int[]{0,0,1,1,0,0,0,3};
+        Set<Integer> firstClickTicks=new HashSet<>();
+        Bridge jitterBridge=new Bridge();
+        ((Random)randomField.get(jitterBridge)).setSeed(99);
+        for(int trial=0;trial<16;++trial) {
+            c=setup(false); totem(c,9); totem(c,10); b=jitterBridge;
+            b.tickTotem(true,100+trial,jitterValues,true);
+            int clickTick=-1;
+            for(int t=0;t<25;++t) {
+                tick();
+                if(clickTick==-1 && c.field_1761.clicks>=1) clickTick=t;
+            }
+            check(clickTick>=0,"jitter auto open eventually clicks offhand");
+            check(!c.field_1724.offhand.method_7960(),"jitter fills offhand totem");
+            check(!c.field_1724.inventory.method_5438(0).method_7960(),"jitter fills hotbar totem");
+            check(c.field_1755==null,"jitter auto open closes owned screen");
+            firstClickTicks.add(clickTick);
+        }
+        check(firstClickTicks.size()>=3,"jitter produces varied replacement timings: "+firstClickTicks);
         System.out.println("PASS Auto Totem: "+checks+" checks ("+args[0]+")");
     }
 }

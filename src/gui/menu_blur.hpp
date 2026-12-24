@@ -21,6 +21,7 @@ namespace gui
         static constexpr GLenum color_attachment = 0x8CE0, framebuffer_complete = 0x8CD5;
         static constexpr GLenum read_binding = 0x8CAA, draw_binding = 0x8CA6, clamp_to_edge = 0x812F;
         static constexpr int levels = 5;
+        static constexpr int output_level = 2;
         generate_fn generate_ = nullptr;
         delete_fn remove_ = nullptr;
         bind_fn bind_ = nullptr;
@@ -29,7 +30,7 @@ namespace gui
         blit_fn blit_ = nullptr;
         std::array<GLuint, levels> surfaces_{}, textures_{};
         int width_ = 0, height_ = 0;
-        double last_capture_ = -1.0;
+        bool multisampled_ = false;
         bool loaded_ = false, ready_ = false;
 
         template<class Fn> static Fn load(const char* name)
@@ -47,14 +48,9 @@ namespace gui
             *this = {};
         }
 
-        GLuint capture(int width, int height, double now = -1.0)
+        GLuint capture(int width, int height)
         {
             if (width < 16 || height < 16) return 0;
-            // Reuse the GPU texture between backdrop updates, not the interactive UI.
-            if (ready_ && width == width_ && height == height_ && now >= 0.0 &&
-                now >= last_capture_ && now - last_capture_ < 1.0 / 30.0)
-                return textures_.back();
-            last_capture_ = now;
             if (!loaded_) {
                 loaded_ = true;
                 generate_ = load<generate_fn>("glGenFramebuffers");
@@ -76,9 +72,14 @@ namespace gui
                 glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
                 ready_ = width <= max_texture && height <= max_texture;
                 if (ready_) {
+                    // Only multisampled windows need a full-size resolve before downsampling.
+                    bind_(draw_buffer, 0);
+                    GLint sample_buffers = 0;
+                    glGetIntegerv(0x80A8 /* GL_SAMPLE_BUFFERS */, &sample_buffers);
+                    multisampled_ = sample_buffers > 0;
                     if (!surfaces_[0]) generate_(levels, surfaces_.data());
                     if (!textures_[0]) glGenTextures(levels, textures_.data());
-                    for (int i = 0; i < levels && ready_; ++i) {
+                    for (int i = multisampled_ ? 0 : 1; i < levels && ready_; ++i) {
                         if (!surfaces_[i] || !textures_[i]) { ready_ = false; break; }
                         glBindTexture(GL_TEXTURE_2D, textures_[i]);
                         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -101,22 +102,32 @@ namespace gui
             if (ready_) {
                 const bool scissor = glIsEnabled(GL_SCISSOR_TEST) != 0;
                 if (scissor) glDisable(GL_SCISSOR_TEST);
-                // First resolve at native size (also legal for multisampled default buffers).
                 bind_(read_buffer, 0);
-                bind_(draw_buffer, surfaces_[0]);
-                blit_(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-                // Repeated bilinear half-size reductions provide a wide low-pass filter.
-                for (int i = 1; i < levels; ++i) {
-                    bind_(read_buffer, surfaces_[i-1]);
-                    bind_(draw_buffer, surfaces_[i]);
-                    blit_(0, 0, width >> (i-1), height >> (i-1), 0, 0, width >> i, height >> i,
-                        GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                if (multisampled_) {
+                    bind_(draw_buffer, surfaces_[0]);
+                    blit_(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                    bind_(read_buffer, surfaces_[0]);
                 }
+                // The first source is the back buffer or the full-resolution MSAA resolve.
+                auto resample = [&](int from, int to) {
+                    if (from != 0) bind_(read_buffer, surfaces_[from]);
+                    bind_(draw_buffer, surfaces_[to]);
+                    blit_(0, 0, width >> from, height >> from, 0, 0, width >> to, height >> to,
+                        GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                };
+                for (int i = 1; i < levels; ++i) resample(i - 1, i);
+
+                // A bilinear round trip mixes adjacent low-resolution texels on both axes.
+                // Reconstruct in stages to soften grid edges without a full-size target.
+                constexpr int coarse = levels - 1;
+                resample(coarse, coarse - 1);
+                resample(coarse - 1, coarse);
+                for (int i = coarse; i > output_level; --i) resample(i, i - 1);
                 if (scissor) glEnable(GL_SCISSOR_TEST);
             }
             bind_(read_buffer, static_cast<GLuint>(old_read));
             bind_(draw_buffer, static_cast<GLuint>(old_draw));
-            return ready_ ? textures_.back() : 0;
+            return ready_ ? textures_[output_level] : 0;
         }
     };
 }

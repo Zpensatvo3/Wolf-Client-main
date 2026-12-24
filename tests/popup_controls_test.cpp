@@ -9,6 +9,10 @@
 #include <filesystem>
 #include <iostream>
 
+namespace gui::ui_state {
+    preferences& get_preferences() { static preferences prefs; return prefs; }
+}
+
 int main()
 {
     ImGui::CreateContext();
@@ -103,7 +107,7 @@ int main()
         }
         std::vector<std::string> selected;
         gui::block_picker::state picker;
-        ImVec2 first_tile{};
+        ImVec2 first_tile{}, launcher{};
         int drawn = 0;
         float horizontal_overflow = 0.f;
         auto render_picker = [&](float panel_width=280.f) {
@@ -112,6 +116,8 @@ int main()
             ImGui::Begin("Block picker fixture",nullptr,ImGuiWindowFlags_NoSavedSettings);
             const int colors=GImGui->ColorStack.Size, vars=GImGui->StyleVarStack.Size;
             drawn=0;
+            launcher = ImGui::GetCursorScreenPos();
+            launcher.x += 50; launcher.y += 20;
             const bool changed=gui::block_picker::render(catalog,selected,picker,regular,accent,
                 [&](const std::string&,ImDrawList* draw,ImVec2 minimum,ImVec2 maximum) {
                     if (!drawn) first_tile={(minimum.x+maximum.x)*.5f,(minimum.y+maximum.y)*.5f};
@@ -121,6 +127,15 @@ int main()
             horizontal_overflow=ImGui::GetCurrentWindow()->ScrollMax.x;
             ImGui::End(); ImGui::Render(); return changed;
         };
+        render_picker(); render_picker();
+        assert(drawn == 0);
+        io.AddMousePosEvent(launcher.x,launcher.y); render_picker();
+        io.AddMouseButtonEvent(0,true); render_picker();
+        io.AddMouseButtonEvent(0,false); render_picker();
+        render_picker();
+        const float opening_x = first_tile.x;
+        for (int i=0;i<18;++i) render_picker();
+        assert(first_tile.x > opening_x);
         for (float panel_width : {240.f,280.f,360.f}) {
             render_picker(panel_width); render_picker(panel_width);
             assert(horizontal_overflow<.5f && drawn>0 && drawn<60);
@@ -131,7 +146,7 @@ int main()
         io.AddMouseButtonEvent(0,false); assert(render_picker());
         assert(selected.size()==1 && selected[0]==catalog[0].key);
         picker.selected_only=true; render_picker(); render_picker(); assert(drawn==1);
-        picker.selected_only=false; picker.search_open=true;
+        picker.selected_only=false;
         std::strcpy(picker.search,"block_999"); render_picker(); render_picker(); assert(drawn==1);
         std::strcpy(picker.search,"absent_block"); render_picker(); assert(drawn==0);
     }

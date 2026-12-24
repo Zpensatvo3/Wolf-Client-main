@@ -1,105 +1,115 @@
 #pragma once
 
 #include <algorithm>
-#include <cmath>
-#include <optional>
-#include <utility>
+#include <cstdint>
 
 namespace modules::strafe_logic
 {
-    inline constexpr double kPi = 3.14159265358979323846;
-    inline constexpr double kDegToRad = kPi / 180.0;
-    inline constexpr double kMinHorizontalSpeed = 0.015;
-    inline constexpr double kMinAngleDeltaRad = 1e-4;
-    inline constexpr double kOppositeAngleThresholdRad = kPi - 0.05;
-
-    struct velocity
-    {
-        double x = 0, y = 0, z = 0;
-        bool operator==(const velocity&) const = default;
-    };
+    inline constexpr int kCombatWindowTicks = 12;
 
     enum class profile : int
     {
-        smooth = 0,
-        strict = 1,
-        instant = 2,
+        normal = 0,
+        air_only = 1,
+        combat = 2,
     };
 
     struct config
     {
-        profile mode = profile::smooth;
-        int air_strength = 65;
-        int ground_strength = 35;
-        int max_turn_deg = 45;
-        bool sprint_only = false;
+        profile mode = profile::normal;
+        int hold_ticks = 6;
+        int jitter_ticks = 3;
+        bool natural_gap = true;
+        bool sprint_only = true;
         bool pause_on_hurt = true;
         int hurt_grace_ticks = 2;
         bool pause_while_sneaking = true;
         bool pause_while_using_item = true;
-        bool stop_on_release = false;
     };
 
     struct observation
     {
         bool active = false, focused = false, screen_open = false;
-        bool alive = false, grounded = false;
-        bool sprinting = false, sneaking = false;
+        bool alive = false, grounded = false, sprinting = false;
+        bool sneaking = false, using_item = false;
         bool in_water = false, in_lava = false, swimming = false;
         bool climbing = false, gliding = false, riding = false, flying = false;
-        bool jumping = false, using_item = false;
+        bool forward_pressed = false, back_pressed = false;
+        bool manual_left = false, manual_right = false;
+        bool attacking = false;
         int hurt_time = 0;
-        int tick_age = -1; // Non-negative player.age gates execution to once per 20 TPS game tick.
-        float yaw_deg = 0, forward = 0, sideways = 0;
-        bool directional_pressed = false;
-        velocity motion{};
+        int tick_age = -1; // Game tick counter (20 TPS) gates state updates to once per tick.
     };
 
+    struct decision
+    {
+        bool left = false;
+        bool right = false;
+        bool operator==(const decision&) const = default;
+    };
+
+    /** Input-only A/D weave engine executed once per 20 TPS client tick; never modifies velocity. */
     class engine
     {
     public:
-        void reset()
+        explicit engine(std::uint64_t initial_seed = 0x9E3779B97F4A7C15ULL)
         {
-            moving_ = false;
-            last_tick_age_ = -1;
-            hurt_grace_remaining_ = 0;
-            last_turn_sign_ = 1.0;
+            seed(initial_seed);
         }
 
-        std::optional<velocity> update(const observation& state, const config& cfg)
+        void seed(std::uint64_t value)
+        {
+            rng_ = value ? value : 0x9E3779B97F4A7C15ULL;
+        }
+
+        void reset()
+        {
+            hold_remaining_ = 0;
+            gap_remaining_ = 0;
+            hurt_grace_remaining_ = 0;
+            combat_ticks_remaining_ = 0;
+            last_tick_age_ = -1;
+            last_jitter_ = -1;
+            active_side_ = 0;
+            next_side_ = next_int(0, 1) == 0 ? -1 : 1;
+            current_ = {};
+        }
+
+        decision update(const observation& state, const config& cfg)
         {
             if (!state.active || !state.focused || state.screen_open || !state.alive ||
                 state.in_water || state.in_lava || state.swimming || state.climbing ||
-                state.gliding || state.riding || state.flying ||
-                !std::isfinite(state.yaw_deg) || !std::isfinite(state.forward) || !std::isfinite(state.sideways) ||
-                !std::isfinite(state.motion.x) || !std::isfinite(state.motion.y) || !std::isfinite(state.motion.z))
+                state.gliding || state.riding || state.flying)
             {
                 reset();
-                return std::nullopt;
+                return {};
             }
 
-            // Gate velocity writes to at most once per Minecraft game tick (20 TPS)
-            // so Smooth/Strict behavior is identical at 60 FPS and 300+ FPS.
             if (state.tick_age >= 0)
             {
                 if (state.tick_age == last_tick_age_)
-                    return std::nullopt;
+                    return current_;
+                if (last_tick_age_ >= 0 && state.tick_age < last_tick_age_)
+                    pause_hold();
                 last_tick_age_ = state.tick_age;
             }
+
+            if (state.attacking)
+                combat_ticks_remaining_ = kCombatWindowTicks;
+            else if (combat_ticks_remaining_ > 0)
+                --combat_ticks_remaining_;
 
             if (cfg.pause_on_hurt)
             {
                 if (state.hurt_time != 0)
                 {
                     hurt_grace_remaining_ = std::clamp(cfg.hurt_grace_ticks, 0, 10);
-                    moving_ = false;
-                    return std::nullopt;
+                    return release_hold();
                 }
                 if (hurt_grace_remaining_ > 0)
                 {
                     --hurt_grace_remaining_;
-                    moving_ = false;
-                    return std::nullopt;
+                    return release_hold();
                 }
             }
             else
@@ -110,91 +120,91 @@ namespace modules::strafe_logic
             if ((cfg.pause_while_sneaking && state.sneaking) ||
                 (cfg.pause_while_using_item && state.using_item))
             {
-                moving_ = false;
-                return std::nullopt;
+                return release_hold();
             }
 
-            const bool has_input = state.forward != 0.0f || state.sideways != 0.0f;
-            if (!has_input)
-            {
-                if (state.directional_pressed) return std::nullopt;
-                const bool released = std::exchange(moving_, false);
-                if (!cfg.stop_on_release || !released || !state.grounded || state.jumping || state.motion.y > 0.0)
-                    return std::nullopt;
-                if (state.motion.x == 0.0 && state.motion.z == 0.0)
-                    return std::nullopt;
-                return velocity{0.0, state.motion.y, 0.0};
-            }
-
-            moving_ = true;
+            if (!state.forward_pressed || state.back_pressed || state.manual_left || state.manual_right)
+                return release_hold();
 
             if (cfg.sprint_only && !state.sprinting)
-                return std::nullopt;
+                return release_hold();
 
-            const int strength_pct = std::clamp(state.grounded ? cfg.ground_strength : cfg.air_strength, 0, 100);
-            if (strength_pct <= 0)
-                return std::nullopt;
+            if (cfg.mode == profile::air_only && state.grounded)
+                return release_hold();
 
-            const double speed = std::hypot(state.motion.x, state.motion.z);
-            if (speed < kMinHorizontalSpeed)
-                return std::nullopt;
+            if (cfg.mode == profile::combat && !state.attacking && combat_ticks_remaining_ == 0)
+                return release_hold();
 
-            const double yaw_rad = static_cast<double>(state.yaw_deg) * kDegToRad;
-            const double sin_yaw = std::sin(yaw_rad);
-            const double cos_yaw = std::cos(yaw_rad);
-
-            // Minecraft yaw: 0 = +Z (south), 90 = -X (west), -90 = +X (east).
-            // forward > 0 moves along (-sin(yaw), cos(yaw)); sideways > 0 (left) moves along (cos(yaw), sin(yaw)).
-            const double raw_x = static_cast<double>(state.sideways) * cos_yaw - static_cast<double>(state.forward) * sin_yaw;
-            const double raw_z = static_cast<double>(state.forward) * cos_yaw + static_cast<double>(state.sideways) * sin_yaw;
-            const double raw_len = std::hypot(raw_x, raw_z);
-            if (raw_len < 1e-6)
-                return std::nullopt;
-
-            const double target_x = raw_x / raw_len;
-            const double target_z = raw_z / raw_len;
-            const double cur_x = state.motion.x / speed;
-            const double cur_z = state.motion.z / speed;
-
-            const double cross = cur_x * target_z - cur_z * target_x;
-            const double dot = std::clamp(cur_x * target_x + cur_z * target_z, -1.0, 1.0);
-            double delta = std::atan2(cross, dot);
-            if (std::abs(delta) < kMinAngleDeltaRad)
-                return std::nullopt;
-
-            // Stabilize 180-degree reversals so floating-point noise does not oscillate left/right.
-            if (std::abs(delta) >= kOppositeAngleThresholdRad)
-                delta = std::copysign(std::abs(delta), last_turn_sign_);
-            else
-                last_turn_sign_ = delta < 0.0 ? -1.0 : 1.0;
-
-            const double strength = static_cast<double>(strength_pct) / 100.0;
-            double step_angle = delta * strength;
-            if (cfg.mode == profile::strict)
+            if (gap_remaining_ > 0)
             {
-                const double max_turn = static_cast<double>(std::clamp(cfg.max_turn_deg, 5, 180)) * kDegToRad;
-                step_angle = std::clamp(delta, -max_turn, max_turn) * strength;
-            }
-            else if (cfg.mode == profile::instant)
-            {
-                step_angle = delta;
+                --gap_remaining_;
+                current_ = {};
+                return current_;
             }
 
-            if (std::abs(step_angle) < kMinAngleDeltaRad)
-                return std::nullopt;
+            const int base = std::clamp(cfg.hold_ticks, 2, 20);
+            const int jitter = std::clamp(cfg.jitter_ticks, 0, 8);
+            if (hold_remaining_ <= 0)
+            {
+                active_side_ = next_side_ < 0 ? -1 : 1;
+                next_side_ = -active_side_;
+                int extra = 0;
+                if (jitter > 0)
+                {
+                    extra = next_int(0, jitter);
+                    if (extra == last_jitter_)
+                        extra = next_int(0, jitter);
+                    last_jitter_ = extra;
+                }
+                hold_remaining_ = base + extra;
+            }
 
-            const double cos_step = std::cos(step_angle);
-            const double sin_step = std::sin(step_angle);
-            const double next_dir_x = cur_x * cos_step - cur_z * sin_step;
-            const double next_dir_z = cur_x * sin_step + cur_z * cos_step;
+            --hold_remaining_;
+            if (hold_remaining_ <= 0 && cfg.natural_gap)
+                gap_remaining_ = jitter > 0 ? next_int(0, 1) : 1;
 
-            return velocity{next_dir_x * speed, state.motion.y, next_dir_z * speed};
+            current_ = {active_side_ < 0, active_side_ > 0};
+            return current_;
         }
 
     private:
-        bool moving_ = false;
-        int last_tick_age_ = -1;
+        void pause_hold()
+        {
+            if (active_side_ != 0)
+                next_side_ = -active_side_;
+            active_side_ = 0;
+            hold_remaining_ = 0;
+            gap_remaining_ = 0;
+            current_ = {};
+        }
+
+        decision release_hold()
+        {
+            pause_hold();
+            return current_;
+        }
+
+        int next_int(int low, int high)
+        {
+            if (high <= low)
+                return low;
+            rng_ ^= rng_ >> 12;
+            rng_ ^= rng_ << 25;
+            rng_ ^= rng_ >> 27;
+            const std::uint64_t mixed = rng_ * 0x2545F4914F6CDD1DULL;
+            const std::uint64_t span = static_cast<std::uint64_t>(high - low + 1);
+            return low + static_cast<int>(mixed % span);
+        }
+
+        std::uint64_t rng_ = 0x9E3779B97F4A7C15ULL;
+        int hold_remaining_ = 0;
+        int gap_remaining_ = 0;
         int hurt_grace_remaining_ = 0;
-        double last_turn_sign_ = 1.0;
+        int combat_ticks_remaining_ = 0;
+        int last_tick_age_ = -1;
+        int last_jitter_ = -1;
+        int active_side_ = 0;
+        int next_side_ = -1;
+        decision current_{};
     };
 }

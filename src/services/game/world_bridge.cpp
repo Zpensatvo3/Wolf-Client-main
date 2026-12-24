@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <cstring>
 #include <cstdio>
+#include <mutex>
 #include <jvmti.h>
 
 extern JavaVM* jvm;
@@ -20,6 +21,9 @@ extern JavaVM* jvm;
 #include "../../modules/combat/settings/crystal_aura_settings.hpp"
 #include "../../modules/combat/settings/shield_breaker_settings.hpp"
 #include "../../modules/combat/mace_swap.hpp"
+#include "../../modules/combat/auto_pre_hit.hpp"
+#include "../../modules/misc/strafe_engine.hpp"
+#include "../../modules/misc/settings/strafe_settings.hpp"
 #include "../../friends/friends.hpp"
 #include "anti_bot_service.hpp"
 #include "attack_coordinator.hpp"
@@ -29,7 +33,9 @@ namespace
 {
     jobject bridge = nullptr;
     jmethodID prepare_id = nullptr, edge_id = nullptr, support_id = nullptr, force_id = nullptr, input_id = nullptr, release_edge_id = nullptr;
-    jmethodID pearl_id = nullptr, begin_id = nullptr, use_id = nullptr, release_pearl_id = nullptr, stop_id = nullptr;
+    jmethodID pearl_id = nullptr, begin_id = nullptr, use_id = nullptr, release_pearl_id = nullptr, pearl_tick_id = nullptr, pearl_cancel_id = nullptr, stop_id = nullptr;
+    const std::atomic<std::uint64_t>* pearl_reset_source = nullptr;
+    std::uint64_t pearl_expected_generation = 0;
     jmethodID crystal_tick_id = nullptr, crystal_cancel_id = nullptr, crystal_input_id = nullptr;
     jmethodID trigger_tick_id = nullptr, trigger_cancel_id = nullptr;
     jmethodID jump_tick_id = nullptr, jump_cancel_id = nullptr;
@@ -39,19 +45,32 @@ namespace
     jmethodID set_safe_anchor_active_id = nullptr;
     std::atomic_bool safe_anchor_active_state{false};
     void JNICALL safe_anchor_native_tick(JNIEnv* env, jobject self);
+    jmethodID set_mace_swap_active_id = nullptr;
+    std::atomic_bool mace_swap_active_state{false};
+    void JNICALL mace_swap_native_tick(JNIEnv* env, jobject self);
     const std::atomic<std::uint64_t>* anchor_reset_source = nullptr;
     std::uint64_t anchor_expected_generation = 0;
     jmethodID totem_tick_id = nullptr, totem_cancel_id = nullptr;
     const std::atomic<std::uint64_t>* totem_reset_source = nullptr;
     std::uint64_t totem_expected_generation = 0;
-    std::array<bool, 10> prepared{}, rejected{}, suspended{};
+    jmethodID strafe_tick_id = nullptr, strafe_cancel_id = nullptr;
+    const std::atomic<std::uint64_t>* strafe_reset_source = nullptr;
+    std::uint64_t strafe_expected_generation = 0;
+    std::mutex strafe_mutex;
+    module_settings::strafe strafe_cfg{};
+    modules::strafe_logic::engine strafe_engine{GetTickCount64() ^ 0xA5A55A5A3C3CC3C3ULL};
+    bool strafe_active_flag = false;
+    bool strafe_armed = false;
+    jint JNICALL strafe_service(JNIEnv*, jobject, jlong generation, jint flags, jint tick_age);
+    std::array<bool, 11> prepared{}, rejected{}, suspended{};
     jmethodID aura_tick_id = nullptr, aura_cancel_id = nullptr, aura_action_id = nullptr;
     const std::atomic<std::uint64_t>* aura_reset_source = nullptr;
     std::uint64_t aura_expected_generation = 0;
     const std::atomic<std::uint64_t>* trigger_reset_source = nullptr;
     std::uint64_t trigger_expected_generation = 0;
+    std::uint64_t trigger_attempt_generation = 0;
     int trigger_helper = 0;
-    jmethodID shield_tick_id=nullptr, shield_cancel_id=nullptr, shield_manual_id=nullptr, shield_action_id=nullptr;
+    jmethodID shield_tick_id=nullptr, shield_cancel_id=nullptr, shield_manual_id=nullptr;
     const std::atomic<std::uint64_t>* shield_reset_source=nullptr;
     const std::atomic_bool* shield_active_source=nullptr;
     std::uint64_t shield_expected_generation=0;
@@ -65,12 +84,25 @@ namespace
     jclass anchor_client_class = nullptr, anchor_transformer_class = nullptr;
     jmethodID anchor_transform_id = nullptr, anchor_install_events_id = nullptr;
     std::atomic_bool anchor_transforming{false};
+    jclass pick_handler = nullptr, events_class = nullptr;
+    jmethodID set_freecam_id = nullptr;
+    bool pick_changed = false;
+    jclass action_handler = nullptr;
+    bool action_changed = false;
+    jclass render_handler = nullptr;
+    bool render_changed = false;
+    jclass velocity_handler = nullptr;
+    bool velocity_changed = false;
     bool anchor_hooks_installed = false, anchor_hooks_failed = false, anchor_hook_changed = false;
     void JNICALL anchor_class_bytes(jvmtiEnv* tooling, JNIEnv* env, jclass redefining, jobject,
         const char* name, jobject, jint size, const unsigned char* bytes, jint* new_size, unsigned char** new_bytes)
     {
-        if (!anchor_transforming.load(std::memory_order_acquire) || !redefining || !name ||
-            std::strcmp(name,ONESTEP_MC_NAME("net/minecraft/class_310")) != 0 || !env->IsSameObject(redefining,anchor_client_class)) return;
+        if (!anchor_transforming.load(std::memory_order_acquire) || !redefining || !name) return;
+        const bool velocity = velocity_handler && env->IsSameObject(redefining, velocity_handler);
+        const bool render = render_handler && env->IsSameObject(redefining, render_handler);
+        const bool action = action_handler && env->IsSameObject(redefining, action_handler);
+        const bool pick = pick_handler && env->IsSameObject(redefining, pick_handler);
+        if (!velocity && !render && !action && !pick && !env->IsSameObject(redefining, anchor_client_class)) return;
         if (env->PushLocalFrame(8) != JNI_OK) { if (env->ExceptionCheck()) env->ExceptionClear(); return; }
         auto original = env->NewByteArray(size);
         if (original) env->SetByteArrayRegion(original,0,size,reinterpret_cast<const jbyte*>(bytes));
@@ -80,7 +112,7 @@ namespace
             const auto count = env->GetArrayLength(result); unsigned char* copy = nullptr;
             if (count > 0 && count < size*4+65536 && tooling->Allocate(count,&copy) == JVMTI_ERROR_NONE) {
                 env->GetByteArrayRegion(result,0,count,reinterpret_cast<jbyte*>(copy));
-                if (!env->ExceptionCheck()) { *new_size=count; *new_bytes=copy; anchor_hook_changed=true; }
+                if (!env->ExceptionCheck()) { *new_size=count; *new_bytes=copy; if (velocity) velocity_changed=true; else if (render) render_changed=true; else if (action) action_changed=true; else if (pick) pick_changed=true; else anchor_hook_changed=true; }
                 else tooling->Deallocate(copy);
             }
         }
@@ -93,10 +125,32 @@ namespace
         if (anchor_tooling) {
             anchor_tooling->SetEventNotificationMode(JVMTI_DISABLE,JVMTI_EVENT_CLASS_FILE_LOAD_HOOK,nullptr);
             if (anchor_hook_changed && anchor_client_class) anchor_tooling->RetransformClasses(1,&anchor_client_class);
+            if (pick_changed && pick_handler) anchor_tooling->RetransformClasses(1,&pick_handler);
+            if (action_changed && action_handler) anchor_tooling->RetransformClasses(1,&action_handler);
+            if (render_changed && render_handler) anchor_tooling->RetransformClasses(1,&render_handler);
+            if (velocity_changed && velocity_handler) anchor_tooling->RetransformClasses(1,&velocity_handler);
             anchor_tooling->DisposeEnvironment(); anchor_tooling=nullptr;
         }
         platform::jni_context::clear_exception();
         for (auto* ref : {&anchor_client_class,&anchor_transformer_class}) if (*ref) { env->DeleteGlobalRef(*ref); *ref=nullptr; }
+        if (set_freecam_id && events_class) {
+            env->CallStaticVoidMethod(events_class,set_freecam_id,nullptr,nullptr);
+            platform::jni_context::clear_exception();
+        }
+        if (pick_handler) env->DeleteGlobalRef(pick_handler);
+        if (events_class) env->DeleteGlobalRef(events_class);
+        events_class=pick_handler=nullptr;
+        set_freecam_id=nullptr;
+        pick_changed=false;
+        if (action_handler) env->DeleteGlobalRef(action_handler);
+        action_handler=nullptr;
+        action_changed=false;
+        if (render_handler) env->DeleteGlobalRef(render_handler);
+        render_handler=nullptr;
+        render_changed=false;
+        if (velocity_handler) env->DeleteGlobalRef(velocity_handler);
+        velocity_handler = nullptr;
+        velocity_changed = false;
         anchor_transform_id=nullptr; anchor_hooks_installed=anchor_hook_changed=false;
     }
     template<class T> T anchor_checked(JNIEnv* env,T value) {
@@ -128,7 +182,8 @@ namespace
             auto events_name=anchor_checked(env,env->NewStringUTF("net.onestep.hybrid.AnchorEvents"));
             auto events=static_cast<jclass>(env->CallStaticObjectMethod(klass,for_name,events_name,JNI_TRUE,parent));
             if (platform::jni_context::clear_exception()) events=nullptr;
-            if (!events) define_anchor_class(env,parent,"net/onestep/hybrid/AnchorEvents",IDR_ANCHOR_EVENTS);
+            if (!events) events=define_anchor_class(env,parent,"net/onestep/hybrid/AnchorEvents",IDR_ANCHOR_EVENTS);
+            events_class=static_cast<jclass>(anchor_checked(env,env->NewGlobalRef(events)));
             auto bridge_type=anchor_checked(env,env->GetObjectClass(bridge));
             auto loader=anchor_checked(env,env->CallObjectMethod(bridge_type,get_loader));
             auto transformer=define_anchor_class(env,loader,"net/onestep/hybrid/AnchorTransformer",IDR_ANCHOR_TRANSFORMER);
@@ -175,6 +230,56 @@ namespace
         return permitted() && totem_reset_source && static_cast<std::uint64_t>(generation) == totem_expected_generation &&
             totem_reset_source->load(std::memory_order_acquire) == totem_expected_generation ? JNI_TRUE : JNI_FALSE;
     }
+    jboolean JNICALL pearl_permitted(JNIEnv*, jobject, jlong generation) {
+        return permitted() && pearl_reset_source && static_cast<std::uint64_t>(generation) == pearl_expected_generation &&
+            pearl_reset_source->load(std::memory_order_acquire) == pearl_expected_generation ? JNI_TRUE : JNI_FALSE;
+    }
+    jint JNICALL strafe_service(JNIEnv*, jobject, jlong generation, jint flags, jint tick_age) {
+        std::lock_guard lock(strafe_mutex);
+        if (!permitted() || !strafe_active_flag || !strafe_reset_source ||
+            static_cast<std::uint64_t>(generation) != strafe_expected_generation ||
+            strafe_reset_source->load(std::memory_order_acquire) != strafe_expected_generation)
+            return -1;
+        modules::strafe_logic::observation obs;
+        obs.active = true;
+        obs.focused = true;
+        obs.screen_open = false;
+        obs.alive = true;
+        obs.grounded = (flags & (1 << 0)) != 0;
+        obs.sprinting = (flags & (1 << 1)) != 0;
+        obs.sneaking = (flags & (1 << 2)) != 0;
+        obs.using_item = (flags & (1 << 3)) != 0;
+        obs.in_water = (flags & (1 << 4)) != 0;
+        obs.in_lava = (flags & (1 << 5)) != 0;
+        obs.swimming = (flags & (1 << 6)) != 0;
+        obs.climbing = (flags & (1 << 7)) != 0;
+        obs.gliding = (flags & (1 << 8)) != 0;
+        obs.riding = (flags & (1 << 9)) != 0;
+        obs.flying = (flags & (1 << 10)) != 0;
+        obs.forward_pressed = (flags & (1 << 11)) != 0;
+        obs.back_pressed = (flags & (1 << 12)) != 0;
+        obs.manual_left = (flags & (1 << 13)) != 0;
+        obs.manual_right = (flags & (1 << 14)) != 0;
+        obs.attacking = (flags & (1 << 15)) != 0;
+        obs.hurt_time = (flags & (1 << 16)) != 0 ? 1 : 0;
+        obs.tick_age = static_cast<int>(tick_age);
+
+        modules::strafe_logic::config cfg;
+        cfg.mode = static_cast<modules::strafe_logic::profile>(strafe_cfg.mode);
+        cfg.hold_ticks = strafe_cfg.hold_ticks;
+        cfg.jitter_ticks = strafe_cfg.jitter_ticks;
+        cfg.natural_gap = strafe_cfg.natural_gap;
+        cfg.sprint_only = strafe_cfg.sprint_only;
+        cfg.pause_on_hurt = strafe_cfg.pause_on_hurt;
+        cfg.hurt_grace_ticks = strafe_cfg.hurt_grace_ticks;
+        cfg.pause_while_sneaking = strafe_cfg.pause_while_sneaking;
+        cfg.pause_while_using_item = strafe_cfg.pause_while_using_item;
+
+        const auto next = strafe_engine.update(obs, cfg);
+        if (next.left) return 1;
+        if (next.right) return 2;
+        return 0;
+    }
     void finish_trigger_helper(jobject p, jobject w, bool consumed) {
         if (trigger_helper == 0) return;
         services::game::client_context context;
@@ -196,7 +301,7 @@ namespace
             }
             const bool valid = permitted() && trigger_reset_source &&
                 trigger_reset_source->load(std::memory_order_acquire) == trigger_expected_generation;
-            if (!valid) return operation == 8 || operation == 2 || operation == 3 || operation == 6 ? -1 : 0;
+            if (!valid) return operation == 8 || operation == 2 || operation == 3 || operation == 6 || operation == 12 ? -1 : 0;
             switch (operation) {
             case 0: {
                 // Shared OneStep filters remain the single source of truth.
@@ -206,9 +311,12 @@ namespace
             }
             case 1: services::combat::claim_trigger(value, static_cast<std::uint64_t>(epoch)); return 1;
             case 2: return -1; // Shield preparation is Java-owned.
+            case 12: // Rocket to sword, using the same slot ownership as Mace Swap.
             case 3:
+                if (operation == 12 && (value < 1 || value > 9)) return -1;
                 trigger_helper = 3;
-                if (modules::mace_swap::prepare_for_trigger_attack()) return modules::mace_swap::trigger_prepared_slot();
+                if (modules::mace_swap::prepare_for_trigger_attack(operation == 12 ? value : 0))
+                    return modules::mace_swap::trigger_prepared_slot();
                 return -1;
             case 6: {
                 maps::ClientPlayerEntity player(p, false); maps::ClientWorld world(w, false);
@@ -217,6 +325,7 @@ namespace
             case 7: return value==(trigger_helper==3 ? modules::mace_swap::trigger_prepared_slot() : -1);
             case 8: return static_cast<std::uint64_t>(epoch) == trigger_expected_generation ?
                 static_cast<jlong>(services::input::manual_attack_generation()) : -1;
+            case 11: return modules::auto_pre_hit::preferred_slot();
             case 10: return -1; // Shield already handled by the selected axe.
             default: return 0;
             }
@@ -262,7 +371,7 @@ namespace
             return 0;
         }
     }
-    jlong JNICALL shield_service(JNIEnv* env,jobject self,jint operation,jobject p,jobject w,jobject e,jlong generation) {
+    jlong JNICALL shield_service(JNIEnv* env,jobject,jint operation,jobject,jobject,jobject e,jlong generation) {
         if (suspended[9] || rejected[9] || !permitted() || !shield_active_source || !shield_active_source->load(std::memory_order_acquire) ||
             !shield_reset_source || static_cast<std::uint64_t>(generation)!=shield_expected_generation ||
             shield_reset_source->load(std::memory_order_acquire)!=shield_expected_generation) return operation==3 ? -1 : 0;
@@ -272,9 +381,6 @@ namespace
                 maps::Entity target(e,false);
                 return target && !friends::is_friend(target) && !services::anti_bot::is_bot(target) && !platform::jni_context::clear_exception();
             }
-            if (operation==1) return services::combat::try_unowned_attack([&] {
-                return env->CallBooleanMethod(self,shield_action_id)==JNI_TRUE && !env->ExceptionCheck();
-            });
             if (operation==3) return static_cast<jlong>(services::input::manual_attack_generation());
         } catch (...) {
             platform::jni_context::clear_exception();
@@ -444,6 +550,12 @@ namespace
             {"net/minecraft/class_1656", ONESTEP_MC_NAME("net/minecraft/class_1656")},
             {"net/minecraft/class_1282", ONESTEP_MC_NAME("net/minecraft/class_1282")},
             {"field_1903", ONESTEP_MC_NAME("field_1903")},
+            {"field_1894", ONESTEP_MC_NAME("field_1894")},
+            {"field_1881", ONESTEP_MC_NAME("field_1881")},
+            {"field_1913", ONESTEP_MC_NAME("field_1913")},
+            {"field_1849", ONESTEP_MC_NAME("field_1849")},
+            {"field_1832", ONESTEP_MC_NAME("field_1832")},
+            {"field_1886", ONESTEP_MC_NAME("field_1886")},
             {"field_6235", ONESTEP_MC_NAME("field_6235")},
             {"field_6012", ONESTEP_MC_NAME("field_6012")},
             {"field_6228", ONESTEP_MC_NAME("field_6228")},
@@ -483,6 +595,7 @@ namespace
             {"method_7261", ONESTEP_MC_NAME("method_7261")},
             {"method_24828", ONESTEP_MC_NAME("method_24828")},
             {"method_5799", ONESTEP_MC_NAME("method_5799")},
+            {"method_5771", ONESTEP_MC_NAME("method_5771")},
             {"method_5681", ONESTEP_MC_NAME("method_5681")},
             {"method_6128", ONESTEP_MC_NAME("method_6128")},
             {"method_6101", ONESTEP_MC_NAME("method_6101")},
@@ -580,6 +693,7 @@ namespace
             {"field_5808", ONESTEP_MC_NAME("field_5808")},
             {"field_7545", ONESTEP_MC_NAME("field_7545")},
             {"field_8301", ONESTEP_MC_NAME("field_8301")},
+            {"field_8639", ONESTEP_MC_NAME("field_8639")},
             {"field_9987", ONESTEP_MC_NAME("field_9987")},
             {"method_10260", ONESTEP_MC_NAME("method_10260")},
             {"method_10263", ONESTEP_MC_NAME("method_10263")},
@@ -613,8 +727,14 @@ namespace
             {"method_6104", ONESTEP_MC_NAME("method_6104")},
             {"method_6115", ONESTEP_MC_NAME("method_6115")},
 #if ONESTEP_MINECRAFT_26_1
+            {"net/minecraft/class_1796", "net/minecraft/world/item/ItemCooldowns"},
+            {"method_7357", "getCooldowns"},
+            {"method_7904", "isOnCooldown"},
             {"method_7909", "getItem"},
 #else
+            {"net/minecraft/class_1796", "net/minecraft/class_1796"},
+            {"method_7357", "method_7357"},
+            {"method_7904", "method_7904"},
             {"method_7909", "method_7909"},
 #endif
             {"method_7960", ONESTEP_MC_NAME("method_7960")},
@@ -666,25 +786,30 @@ namespace
             JNINativeMethod callbacks[]{
                 {const_cast<char*>("shieldService"),const_cast<char*>("(ILjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;J)J"),reinterpret_cast<void*>(&shield_service)},
                 {const_cast<char*>("safeAnchorNativeTick"), const_cast<char*>("()V"), reinterpret_cast<void*>(&safe_anchor_native_tick)},
+                {const_cast<char*>("maceSwapNativeTick"), const_cast<char*>("()V"), reinterpret_cast<void*>(&mace_swap_native_tick)},
                 {const_cast<char*>("auraService"), const_cast<char*>("(ILjava/lang/Object;IJJ)J"), reinterpret_cast<void*>(&aura_service)},
                 {const_cast<char*>("triggerService"), const_cast<char*>("(ILjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;IJ)J"), reinterpret_cast<void*>(&trigger_service)},
                 {const_cast<char*>("jumpPermitted"), const_cast<char*>("(J)Z"), reinterpret_cast<void*>(&jump_permitted)},
                 {const_cast<char*>("anchorPermitted"), const_cast<char*>("(J)Z"), reinterpret_cast<void*>(&anchor_permitted)},
-                {const_cast<char*>("totemPermitted"), const_cast<char*>("(J)Z"), reinterpret_cast<void*>(&totem_permitted)}
+                {const_cast<char*>("totemPermitted"), const_cast<char*>("(J)Z"), reinterpret_cast<void*>(&totem_permitted)},
+                {const_cast<char*>("pearlPermitted"), const_cast<char*>("(J)Z"), reinterpret_cast<void*>(&pearl_permitted)},
+                {const_cast<char*>("strafeService"), const_cast<char*>("(JII)I"), reinterpret_cast<void*>(&strafe_service)}
             };
             if (env->RegisterNatives(type, callbacks, static_cast<jint>(std::size(callbacks))) != JNI_OK || env->ExceptionCheck()) throw std::runtime_error("World native service binding");
             set_safe_anchor_active_id = checked(env, env->GetMethodID(type, "setSafeAnchorActive", "(Z)V"));
+            set_mace_swap_active_id = checked(env, env->GetMethodID(type, "setMaceSwapActive", "(Z)Z"));
             totem_tick_id = checked(env,env->GetMethodID(type,"tickTotem","(ZJ[IZ)V"));
             totem_cancel_id = checked(env,env->GetMethodID(type,"cancelTotem","()V"));
+            strafe_tick_id = checked(env, env->GetMethodID(type, "tickStrafe", "(ZJ)V"));
+            strafe_cancel_id = checked(env, env->GetMethodID(type, "cancelStrafe", "()V"));
             anchor_install_events_id = checked(env,env->GetMethodID(type,"installAnchorEvents","()V"));
             anchor_tick_id = checked(env, env->GetMethodID(type, "tickAnchor", "(ZJI[Z[I)V"));
             anchor_cancel_id = checked(env, env->GetMethodID(type, "cancelAnchor", "()V"));
             jump_tick_id = checked(env, env->GetMethodID(type, "tickJump", "(ZJIIZIZI)V"));
             jump_cancel_id = checked(env, env->GetMethodID(type, "cancelJump", "()V"));
-            shield_tick_id=checked(env,env->GetMethodID(type,"tickShield","(ZJIIIIZZZZ)V"));
+            shield_tick_id=checked(env,env->GetMethodID(type,"tickShield","(ZJIIZ)V"));
             shield_cancel_id=checked(env,env->GetMethodID(type,"cancelShield","()Z"));
             shield_manual_id=checked(env,env->GetMethodID(type,"prepareShieldManual","()Z"));
-            shield_action_id=checked(env,env->GetMethodID(type,"executeShieldAction","()Z"));
             trigger_tick_id = checked(env, env->GetMethodID(type, "tickTrigger", "(ZJJFFIIIIZZZ)V"));
             trigger_cancel_id = checked(env, env->GetMethodID(type, "deactivateTrigger", "()V"));
             aura_tick_id = checked(env,env->GetMethodID(type,"tickAura","(ZJ[I)[I"));
@@ -701,6 +826,8 @@ namespace
             begin_id = checked(env, env->GetMethodID(type, "beginPearl", "([Ljava/lang/Object;I)Z"));
             use_id = checked(env, env->GetMethodID(type, "usePearl", "()Z"));
             release_pearl_id = checked(env, env->GetMethodID(type, "releasePearl", "()Z"));
+            pearl_tick_id = checked(env, env->GetMethodID(type, "tickPearl", "(ZJII)Z"));
+            pearl_cancel_id = checked(env, env->GetMethodID(type, "cancelPearl", "()Z"));
             stop_id = checked(env, env->GetMethodID(type, "stop", "()V"));
             crystal_tick_id = checked(env, env->GetMethodID(type, "tickCrystal", "(ZZIIZZZII)V"));
             crystal_cancel_id = checked(env, env->GetMethodID(type, "cancelCrystal", "(IIZ)Z"));
@@ -716,7 +843,7 @@ namespace
     services::game::hybrid::result prepare(unsigned feature) {
         using services::game::hybrid::result;
 
-        if (feature < 1 || feature > 9) return result::unavailable;
+        if (feature < 1 || feature > 10) return result::unavailable;
         if constexpr (mc::target.build_id != 12111) if (feature < 3) return result::native_fallback;
         if (!permitted() || !platform::jni_context::bind_current_thread() || suspended[feature]) return result::unavailable;
         if (rejected[feature] || !connect(jni::get_env())) return result::native_fallback;
@@ -772,6 +899,11 @@ namespace
     {
         (void)env; (void)self;
         modules::safe_anchor::client_tick();
+    }
+    void JNICALL mace_swap_native_tick(JNIEnv* env, jobject self)
+    {
+        (void)env; (void)self;
+        modules::mace_swap::client_tick();
     }
 }
 
@@ -854,6 +986,39 @@ bool services::game::world_bridge::release_pearl()
     const bool released = jni::get_env()->CallBooleanMethod(bridge, release_pearl_id) == JNI_TRUE;
     return !platform::jni_context::clear_exception() && released;
 }
+services::game::hybrid::result services::game::world_bridge::tick_pearl(bool active,
+    const std::atomic<std::uint64_t>& generation, std::uint64_t expected_generation,
+    int switch_delay_ms, int return_delay_ms, bool& still_active)
+{
+    still_active = false;
+    if (!active) { cancel_pearl(); return hybrid::result::ready; }
+    const auto backend = prepare(2);
+    if (backend != hybrid::result::ready) {
+        if (backend == hybrid::result::unavailable) cancel_pearl();
+        return backend;
+    }
+    if (generation.load(std::memory_order_acquire) != expected_generation) {
+        cancel_pearl();
+        return hybrid::result::unavailable;
+    }
+    pearl_expected_generation = expected_generation;
+    pearl_reset_source = &generation;
+    const bool running = checked_result(2, jni::get_env()->CallBooleanMethod(
+        bridge, pearl_tick_id, JNI_TRUE, static_cast<jlong>(expected_generation),
+        static_cast<jint>(switch_delay_ms), static_cast<jint>(return_delay_ms)) == JNI_TRUE);
+    if (suspended[2]) { cancel_pearl(); return hybrid::result::unavailable; }
+    still_active = running;
+    return hybrid::result::ready;
+}
+bool services::game::world_bridge::cancel_pearl()
+{
+    pearl_reset_source = nullptr;
+    pearl_expected_generation = 0;
+    if (!bridge || !pearl_cancel_id) return true;
+    if (!platform::jni_context::bind_current_thread()) return false;
+    const bool released = jni::get_env()->CallBooleanMethod(bridge, pearl_cancel_id) == JNI_TRUE;
+    return !platform::jni_context::clear_exception() && released;
+}
 void services::game::world_bridge::tick_crystal(bool active, bool auto_switch, bool restore_slot, int place_delay, int break_delay)
 {
     if (!active || !permitted()) { cancel_crystal(); return; }
@@ -900,8 +1065,15 @@ void services::game::world_bridge::tick_trigger(const trigger_engine::config& se
     if (!active || !permitted()) { cancel_trigger(); return; }
     if (!platform::jni_context::bind_current_thread()) { services::combat::release_trigger(); return; }
     jni::frame frame{192};
+    const auto current_generation = generation.load(std::memory_order_acquire);
+    // cancel_trigger also runs on menu open. Only a new module generation
+    // may retry preparation or resume after a failed JNI operation.
+    if (trigger_attempt_generation != current_generation) {
+        trigger_attempt_generation = current_generation;
+        rejected[4] = suspended[4] = false;
+    }
     if (prepare(4) != hybrid::result::ready) { cancel_trigger(); return; }
-    trigger_expected_generation = generation.load(std::memory_order_acquire);
+    trigger_expected_generation = current_generation;
     trigger_reset_source = &generation;
     auto env = jni::get_env();
     env->CallVoidMethod(bridge, trigger_tick_id, JNI_TRUE,
@@ -935,9 +1107,8 @@ void services::game::world_bridge::tick_shield(const module_settings::shield_bre
     if (prepare(9)!=hybrid::result::ready) { cancel_shield(); return; }
     shield_expected_generation=generation.load(std::memory_order_acquire); shield_reset_source=&generation; shield_active_source=&active;
     jni::get_env()->CallVoidMethod(bridge,shield_tick_id,JNI_TRUE,static_cast<jlong>(shield_expected_generation),
-        static_cast<jint>(settings.switch_ticks),static_cast<jint>(settings.hit_delay),static_cast<jint>(settings.config_axe_slot-1),
-        static_cast<jint>(settings.return_delay),static_cast<jboolean>(settings.switch_back),static_cast<jboolean>(settings.stun),
-        static_cast<jboolean>(settings.click_simulation),static_cast<jboolean>(settings.hold_axe));
+        static_cast<jint>(settings.config_axe_slot-1),static_cast<jint>(settings.return_delay),
+        static_cast<jboolean>(settings.switch_back));
     if (!checked_result(9,true)) cancel_shield();
 }
 void services::game::world_bridge::cancel_shield()
@@ -1025,11 +1196,11 @@ void services::game::world_bridge::tick_totem(const module_settings::auto_totem&
     if (!connect(jni::get_env()) || !install_anchor_hooks(jni::get_env()) || prepare(7) != hybrid::result::ready) { cancel_totem(); return; }
     totem_reset_source = &generation; totem_expected_generation = expected_generation;
     auto env = jni::get_env();
-    auto values = env->NewIntArray(7);
+    auto values = env->NewIntArray(8);
     if (platform::jni_context::clear_exception() || !values) { cancel_totem(); return; }
     const jint settings[]{s.mode,s.delay,static_cast<jint>(s.hotbar),s.totem_slot,
-        static_cast<jint>(s.auto_switch),static_cast<jint>(s.force_totem),s.stay_open_for};
-    env->SetIntArrayRegion(values,0,7,settings);
+        static_cast<jint>(s.auto_switch),static_cast<jint>(s.force_totem),s.stay_open_for,s.jitter};
+    env->SetIntArrayRegion(values,0,8,settings);
     if (platform::jni_context::clear_exception()) { cancel_totem(); return; }
     env->CallVoidMethod(bridge,totem_tick_id,JNI_TRUE,static_cast<jlong>(expected_generation),values,static_cast<jboolean>(s.auto_open));
     if (!checked_result(7,true)) cancel_totem();
@@ -1094,13 +1265,141 @@ void services::game::world_bridge::set_safe_anchor_active(bool active)
     platform::jni_context::clear_exception();
 }
 
+bool services::game::world_bridge::set_mace_swap_active(bool active)
+{
+    mace_swap_active_state.store(active, std::memory_order_release);
+    if (!platform::jni_context::bind_current_thread()) return false;
+    auto* env = jni::get_env();
+    if (!env) return false;
+    if (active && !bridge && !failed)
+    {
+        if (!permitted()) return false;
+        if (!connect(env)) return false;
+    }
+    if (!bridge || !set_mace_swap_active_id) return false;
+    jni::frame frame{32};
+    const bool hooked = env->CallBooleanMethod(bridge, set_mace_swap_active_id, active ? JNI_TRUE : JNI_FALSE) == JNI_TRUE;
+    if (platform::jni_context::clear_exception()) return false;
+    return hooked;
+}
+
+void services::game::world_bridge::tick_strafe(const module_settings::strafe& s, bool active,
+    const std::atomic<std::uint64_t>& generation, std::uint64_t expected_generation)
+{
+    if (!active || !permitted() || generation.load(std::memory_order_acquire) != expected_generation) { cancel_strafe(); return; }
+    if (!platform::jni_context::bind_current_thread()) return;
+    jni::frame frame{32};
+    if (!connect(jni::get_env()) || prepare(10) != hybrid::result::ready) { cancel_strafe(); return; }
+    {
+        std::lock_guard lock(strafe_mutex);
+        if (strafe_expected_generation != expected_generation || strafe_reset_source != &generation || !strafe_active_flag)
+            strafe_engine.reset();
+        strafe_cfg = s;
+        strafe_reset_source = &generation;
+        strafe_expected_generation = expected_generation;
+        strafe_active_flag = true;
+    }
+    strafe_armed = true;
+    jni::get_env()->CallVoidMethod(bridge, strafe_tick_id, JNI_TRUE, static_cast<jlong>(expected_generation));
+    if (!checked_result(10, true)) cancel_strafe();
+}
+
+void services::game::world_bridge::cancel_strafe()
+{
+    {
+        std::lock_guard lock(strafe_mutex);
+        strafe_active_flag = false;
+        strafe_reset_source = nullptr;
+        strafe_expected_generation = 0;
+        strafe_engine.reset();
+    }
+    if (!strafe_armed) return;
+    strafe_armed = false;
+    if (!bridge || !strafe_cancel_id || !platform::jni_context::bind_current_thread()) return;
+    jni::frame frame{32};
+    jni::get_env()->CallVoidMethod(bridge, strafe_cancel_id);
+    if (platform::jni_context::clear_exception()) suspended[10] = true;
+}
+
+jclass services::game::world_bridge::load_v421(JNIEnv* env)
+{
+    if (mc::target.build_id != 12111 || !connect(env) || !install_anchor_hooks(env)) return nullptr;
+    auto klass = anchor_checked(env, env->FindClass("java/lang/Class"));
+    auto get_loader = anchor_checked(env, env->GetMethodID(klass, "getClassLoader", "()Ljava/lang/ClassLoader;"));
+    auto type = anchor_checked(env, env->GetObjectClass(bridge));
+    auto loader = anchor_checked(env, env->CallObjectMethod(type, get_loader));
+    define_anchor_class(env, loader, "net/onestep/hybrid/AutoClickerTimingState", IDR_V421_EXTRA);
+    define_anchor_class(env, loader, "net/onestep/hybrid/V421Timing", IDR_V421_TIMING);
+    define_anchor_class(env, loader, "net/onestep/hybrid/V421Rotation", IDR_V421_ROTATION);
+    define_anchor_class(env, loader, "net/onestep/hybrid/V421Motion", IDR_V421_MOTION);
+    return define_anchor_class(env, loader, "net/onestep/hybrid/V421Game", IDR_V421_GAME);
+}
+
+static bool enable_combat_event(JNIEnv* env, jclass& handler_class, bool& changed, const char* owner)
+{
+    if (changed) return true;
+    if (!anchor_hooks_installed || !anchor_tooling || !bridge) return false;
+    if (!handler_class) {
+        auto klass = anchor_checked(env, env->FindClass("java/lang/Class"));
+        auto get_loader = anchor_checked(env, env->GetMethodID(klass, "getClassLoader", "()Ljava/lang/ClassLoader;"));
+        auto loader = anchor_checked(env, env->CallObjectMethod(anchor_client_class, get_loader));
+        auto lookup = anchor_checked(env, env->GetStaticMethodID(klass, "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;"));
+        auto name = anchor_checked(env, env->NewStringUTF(owner));
+        auto handler = anchor_checked(env, env->CallStaticObjectMethod(klass, lookup, name, JNI_FALSE, loader));
+        handler_class = static_cast<jclass>(anchor_checked(env, env->NewGlobalRef(handler)));
+    }
+    anchor_transforming.store(true, std::memory_order_release);
+    auto result = anchor_tooling->SetEventNotificationMode(JVMTI_ENABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, nullptr);
+    if (result == JVMTI_ERROR_NONE) result = anchor_tooling->RetransformClasses(1, &handler_class);
+    anchor_tooling->SetEventNotificationMode(JVMTI_DISABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, nullptr);
+    anchor_transforming.store(false, std::memory_order_release);
+    changed = changed && result == JVMTI_ERROR_NONE;
+    return changed;
+}
+bool services::game::world_bridge::set_freecam_view(jobject camera,jobject player) noexcept
+{
+    if (mc::target.build_id!=12111) return true;
+    if (!camera && !set_freecam_id) return true;
+    auto* env=jni::get_env();
+    if (!env) return false;
+    try {
+        if (camera) {
+            if (!connect(env) || !install_anchor_hooks(env)) return false;
+            if (!set_freecam_id)
+                set_freecam_id=anchor_checked(env,env->GetStaticMethodID(events_class,"setFreecam","(Ljava/lang/Object;Ljava/lang/Object;)V"));
+            if (!enable_combat_event(env,pick_handler,pick_changed,"net.minecraft.class_746")) return false;
+        }
+        env->CallStaticVoidMethod(events_class,set_freecam_id,camera,player);
+        return !platform::jni_context::clear_exception();
+    } catch (...) {
+        platform::jni_context::clear_exception();
+        return false;
+    }
+}
+bool services::game::world_bridge::enable_velocity_events(JNIEnv* env)
+{
+    return enable_combat_event(env,velocity_handler,velocity_changed,"net.minecraft.class_634");
+}
+bool services::game::world_bridge::enable_combat_actions(JNIEnv* env)
+{
+    return enable_combat_event(env,action_handler,action_changed,"net.minecraft.class_8673");
+}
+bool services::game::world_bridge::enable_render_state_events(JNIEnv* env)
+{
+    return enable_combat_event(env,render_handler,render_changed,"net.minecraft.class_897");
+}
+
 void services::game::world_bridge::shutdown()
 {
     set_safe_anchor_active_id = nullptr;
     safe_anchor_active_state.store(false);
+    set_mace_swap_active_id = nullptr;
+    mace_swap_active_state.store(false);
+    cancel_strafe();
     cancel_shield();
     cancel_aura();
     totem_reset_source = nullptr; totem_expected_generation = 0;
+    pearl_reset_source = nullptr; pearl_expected_generation = 0;
     anchor_reset_source = nullptr; anchor_expected_generation = 0;
     jump_reset_source = nullptr; jump_expected_generation = 0;
     if (bridge && platform::jni_context::bind_current_thread()) {
@@ -1111,14 +1410,15 @@ void services::game::world_bridge::shutdown()
         platform::jni_context::clear_exception(); jni::get_env()->DeleteGlobalRef(bridge);
     }
     bridge = nullptr; prepare_id = edge_id = support_id = force_id = input_id = release_edge_id = nullptr;
-    pearl_id = begin_id = use_id = release_pearl_id = stop_id = nullptr;
+    pearl_id = begin_id = use_id = release_pearl_id = pearl_tick_id = pearl_cancel_id = stop_id = nullptr;
     crystal_tick_id = crystal_cancel_id = crystal_input_id = nullptr;
-    shield_tick_id=shield_cancel_id=shield_manual_id=shield_action_id=nullptr;
+    shield_tick_id=shield_cancel_id=shield_manual_id=nullptr;
     trigger_tick_id = trigger_cancel_id = nullptr; trigger_reset_source = nullptr; trigger_helper = 0;
     aura_tick_id = aura_cancel_id = aura_action_id = nullptr;
     jump_tick_id = jump_cancel_id = nullptr;
     anchor_tick_id = anchor_cancel_id = anchor_install_events_id = nullptr;
     totem_tick_id = totem_cancel_id = nullptr;
+    strafe_tick_id = strafe_cancel_id = nullptr;
     anchor_hooks_failed=false;
     services::combat::release_trigger();
     prepared = {}; rejected = {}; suspended = {}; failed = false;

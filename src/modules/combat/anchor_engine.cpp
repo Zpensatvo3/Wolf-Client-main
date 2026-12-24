@@ -731,7 +731,7 @@ bool anchor_engine::tick(config& settings, runtime& state)
 		return true;
 
 	const int transition_budget = 1;
-	constexpr int minimum_confirmation = 45;
+	constexpr int minimum_confirmation = 0;
 	// Never replay an unconfirmed safe placement/charge/explosion.
 	constexpr int maximum_retries = 0;
 	constexpr int timeout = 650;

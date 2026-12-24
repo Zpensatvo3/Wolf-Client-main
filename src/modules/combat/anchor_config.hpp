@@ -7,8 +7,8 @@ namespace anchor_engine
     struct config
     {
         bool hybrid_slot_input = false, camera_movement = true;
-        int switch_delay = 28, action_delay = 38, shield_delay = 45;
-        int return_delay = 24, timing_variance = 14;
+        int switch_delay = 0, action_delay = 0, shield_delay = 15;
+        int return_delay = 0, timing_variance = 8;
         float camera_strength = .28f;
         bool operator==(const config&) const = default;
     };

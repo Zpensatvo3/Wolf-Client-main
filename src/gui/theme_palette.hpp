@@ -51,6 +51,7 @@ namespace gui::theme
         int target = 0;
         double started = 0.0;
         double last_time = 0.0;
+        double phase_accum = 0.0;
         bool initialized = false;
 
         std::array<float, palettes.size()> weights(double now) const
@@ -63,17 +64,26 @@ namespace gui::theme
         }
 
     public:
-        color evaluate(int requested, double now, int offset = 0, bool reduce_motion = false)
+        color evaluate(int requested, double now, int offset = 0, bool reduce_motion = false, double speed = 1.0)
         {
             requested = std::clamp(requested, 0, count - 1);
             if (!std::isfinite(now)) now = last_time;
+            const double clamped_speed = std::isfinite(speed) ? std::clamp(speed, 0.25, 2.5) : 1.0;
             if (!initialized || now < last_time)
             {
                 source = {};
                 source[requested] = 1.f;
                 target = requested;
                 started = now;
+                phase_accum = std::fmod(now, cycle_seconds) / cycle_seconds;
+                if (phase_accum < 0.0) phase_accum += 1.0;
                 initialized = true;
+            }
+            else if (now > last_time && !reduce_motion)
+            {
+                const double dt = now - last_time;
+                phase_accum += std::fmod(dt * clamped_speed, cycle_seconds) / cycle_seconds;
+                phase_accum -= std::floor(phase_accum);
             }
             if (requested != target)
             {
@@ -91,7 +101,7 @@ namespace gui::theme
             }
             // Subtracting offset makes higher offsets (further down) lag behind,
             // so the color wave flows visibly from top to bottom.
-            const double phase = std::fmod(now, cycle_seconds) / cycle_seconds - static_cast<double>(offset) * offset_scale;
+            const double phase = phase_accum - static_cast<double>(offset) * offset_scale;
             const auto blend = weights(now);
             color result{};
             for (int index = 0; index < count; ++index)

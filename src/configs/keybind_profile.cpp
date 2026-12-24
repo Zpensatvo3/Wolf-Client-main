@@ -6,9 +6,9 @@
 #include <algorithm>
 #include "../platform/input/key_codes.hpp"
 
-std::string configs::keybind_profile::capture()
+std::string configs::keybind_profile::capture(bool extended)
 {
-    auto keys = modules::export_keybind_config();
+    auto keys = modules::export_keybind_config(extended);
     keys.pop_back();
     return keys + ",\"menu_key\":" + std::to_string(gui::menu_key.load()) + "}";
 }

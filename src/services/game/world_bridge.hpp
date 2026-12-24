@@ -6,10 +6,16 @@
 
 namespace trigger_engine { struct config; }
 namespace jump_reset_config { struct config; }
-namespace module_settings { struct shield_breaker; struct anchor_macro; struct auto_totem; struct crystal_aura; }
+namespace module_settings { struct shield_breaker; struct anchor_macro; struct auto_totem; struct crystal_aura; struct strafe; }
 
 namespace services::game::world_bridge
 {
+    // The returned class is local to the caller's JNI frame.
+    jclass load_v421(JNIEnv* env);
+    bool set_freecam_view(jobject camera, jobject player) noexcept;
+    bool enable_velocity_events(JNIEnv* env);
+    bool enable_render_state_events(JNIEnv* env);
+    bool enable_combat_actions(JNIEnv* env);
     struct edge_snapshot
     {
         jobjectArray packet = nullptr;
@@ -25,6 +31,9 @@ namespace services::game::world_bridge
     bool begin_pearl(const pearl_snapshot& observed, int slot);
     bool use_pearl();
     bool release_pearl();
+    hybrid::result tick_pearl(bool active, const std::atomic<std::uint64_t>& generation,
+        std::uint64_t expected_generation, int switch_delay_ms, int return_delay_ms, bool& still_active);
+    bool cancel_pearl();
     // Hit Crystal's decisions, timers, world reads and writes all execute in Java.
     void tick_crystal(bool active, bool auto_switch, bool restore_slot, int place_delay, int break_delay);
     void cancel_crystal(); // Client-thread ownership cleanup; no new interaction.
@@ -42,8 +51,12 @@ namespace services::game::world_bridge
         std::uint64_t expected_generation);
     void cancel_anchor();
     void set_safe_anchor_active(bool active);
+    bool set_mace_swap_active(bool active);
     void tick_totem(const module_settings::auto_totem& settings, bool active,
         const std::atomic<std::uint64_t>& generation, std::uint64_t expected_generation);
     void cancel_totem();
+    void tick_strafe(const module_settings::strafe& settings, bool active,
+        const std::atomic<std::uint64_t>& generation, std::uint64_t expected_generation);
+    void cancel_strafe();
     void shutdown();
 }

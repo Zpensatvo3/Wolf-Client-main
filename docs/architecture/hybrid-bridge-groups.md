@@ -1,5 +1,7 @@
 # C++ / Java hibrit geçişi — ilk sekiz grup, Hit Crystal, Triggerbot, Jump Reset ve Anchor Macro
 
+> **Geçiş arşivi:** Aşağıdaki ayrıntılar geçmiş hibrit geçişleri ve onarımları kaydeder. Güncel köprü listesi [hibrit mimari](hybrid-bridges.md), Shield Breaker'ın yeni üç ayarı [modül rehberi](../modules/shield-breaker.md) ve Strafe (özellik 10) [hareket rehberi](../modules/movement-and-utility.md) içindedir. Eski test sayıları ve kaldırılan özellikler tarihsel bağlamdadır.
+
 ## Kapsam
 
 İlk sekiz grup yalnızca Fabric **1.21.11** içindir:

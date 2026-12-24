@@ -2,9 +2,12 @@
 
 #include <imgui/imgui.h>
 #include <string>
+#include <span>
 
 namespace gui
 {
+    inline constexpr float option_inset = 6.f;
+
     enum class action_tone
     {
         neutral,
@@ -32,6 +35,14 @@ namespace gui
         const char* format = "%.3f", ImGuiSliderFlags flags = 0);
     bool option_range(const char* label, int value[2], int minimum, int maximum,
         const char* format = "%d", ImGuiSliderFlags flags = 0);
+    struct list_choice
+    {
+        const char* label;
+        const char* tooltip = nullptr;
+        bool active = false;
+        bool danger = false;
+    };
+    int option_list(const char* label, std::span<const list_choice> choices);
     bool option_combo(const char* label, int* current_item, const char* const items[], int item_count,
         int popup_max_height_in_items = -1);
     bool option_color(const char* label, float color[4], ImGuiColorEditFlags flags = 0);

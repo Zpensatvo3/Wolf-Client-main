@@ -16,9 +16,6 @@ import org.objectweb.asm.tree.analysis.*;
 import org.joml.Vector4f;
 import net.onestep.privacy.NameProtectTransformer;
 import net.onestep.privacy.NameProtectBridge;
-import net.onestep.visual.SkyTransformer;
-import net.onestep.visual.SkyFogBridge;
-import net.onestep.visual.SkyBridge;
 
 /** Inspects local, unmodified Mojang jars; never starts or attaches to Minecraft. */
 public final class BridgeCompatibilityTest {
@@ -91,70 +88,6 @@ public final class BridgeCompatibilityTest {
             if ((method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0)
                 new Analyzer<BasicValue>(new BasicVerifier()).analyze(type.name, method);
         }
-    }
-    private static void fogBehavior() throws Exception {
-        SkyFogBridge.prepare(BridgeCompatibilityTest.class.getClassLoader());
-        Vector4f original = new Vector4f(.2f, .3f, .4f, .8f);
-        SkyFogBridge.configure(0, 0xff0000, 1, true, true);
-        Vector4f filtered = (Vector4f)SkyFogBridge.filter(original);
-        if (Math.abs(filtered.x - .8f) > .0001f || Math.abs(filtered.y - .075f) > .0001f || filtered.w != original.w)
-            throw new AssertionError("Fog blending or alpha changed");
-        if (original.x != .2f || filtered == original) throw new AssertionError("Shared vanilla fog vector was mutated");
-        SkyFogBridge.configure(0, 0xff0000, 1, false, true);
-        if (SkyFogBridge.filter(original) != original) throw new AssertionError("Disabled fog matching changed fog");
-        SkyFogBridge.stop();
-        if (SkyFogBridge.filter(original) != original || SkyFogBridge.filter(null) != null)
-            throw new AssertionError("Stopped bridge must pass through");
-        SkyFogBridge.configure(0, 0xff0000, 1, true, true);
-        SkyFogBridge.filterInto(original);
-        if (Math.abs(original.x - .8f) > .0001f || Math.abs(original.y - .075f) > .0001f || original.w != .8f)
-            throw new AssertionError("26.1 output-vector fog contract changed");
-        SkyFogBridge.stop();
-        Vector4f before = new Vector4f(original);
-        SkyFogBridge.filterInto(original); SkyFogBridge.filterInto(null);
-        if (!original.equals(before)) throw new AssertionError("Stopped output-vector filter changed fog");
-    }
-    /** Execute the transformed fog method on a small JVM fixture, without game code.
-     * The real method above is separately inspected and its transformed body analyzed. */
-    private static void fogExecution(byte[] actual, int target) throws Exception {
-        ClassNode source = node(actual);
-        MethodNode method = source.methods.stream().filter(m -> m.name.equals(namedTarget(target) ? "computeFogColor" : "method_62185"))
-            .findFirst().orElseThrow();
-        ClassWriter fixture = new ClassWriter(ClassWriter.COMPUTE_MAXS);
-        fixture.visit(source.version, Opcodes.ACC_PUBLIC, source.name, null, "java/lang/Object", null);
-        MethodVisitor init = fixture.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
-        init.visitCode(); init.visitVarInsn(Opcodes.ALOAD, 0);
-        init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
-        init.visitInsn(Opcodes.RETURN); init.visitMaxs(0, 0); init.visitEnd();
-        MethodVisitor body = fixture.visitMethod(Opcodes.ACC_PUBLIC, method.name, method.desc, null, null);
-        body.visitCode();
-        // Retain the actual argument layout and classfile version; only replace vanilla's calculation.
-        if (namedTarget(target)) body.visitVarInsn(Opcodes.ALOAD, 6);
-        else { body.visitTypeInsn(Opcodes.NEW, "org/joml/Vector4f"); body.visitInsn(Opcodes.DUP);
-            body.visitMethodInsn(Opcodes.INVOKESPECIAL, "org/joml/Vector4f", "<init>", "()V", false); }
-        for (float value : new float[]{.2f, .3f, .4f, .8f}) body.visitLdcInsn(value);
-        body.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "org/joml/Vector4f", "set", "(FFFF)Lorg/joml/Vector4f;", false);
-        if (namedTarget(target)) { body.visitInsn(Opcodes.POP); body.visitInsn(Opcodes.RETURN); }
-        else body.visitInsn(Opcodes.ARETURN);
-        body.visitMaxs(0, 0); body.visitEnd(); fixture.visitEnd();
-        FixtureLoader loader = new FixtureLoader();
-        for (Type arg : Type.getArgumentTypes(method.desc)) {
-            if (arg.getSort() != Type.OBJECT || !arg.getInternalName().startsWith("net/minecraft/")) continue;
-            ClassWriter empty = new ClassWriter(0);
-            empty.visit(source.version, Opcodes.ACC_PUBLIC, arg.getInternalName(), null, "java/lang/Object", null); empty.visitEnd();
-            loader.define(empty.toByteArray());
-        }
-        Class<?> type = loader.define(SkyTransformer.transform(fixture.toByteArray(), target));
-        Method call = type.getDeclaredMethods()[0];
-        Object instance = type.getConstructor().newInstance();
-        SkyFogBridge.configure(0, 0xff0000, 1, true, true);
-        Vector4f out = new Vector4f();
-        Object result = namedTarget(target) ? call.invoke(instance, null, 0f, null, 0, 0f, out)
-            : call.invoke(instance, null, 0f, null, 0, 0f);
-        Vector4f color = namedTarget(target) ? out : (Vector4f)result;
-        if (Math.abs(color.x - .8f) > .0001f || Math.abs(color.y - .075f) > .0001f || color.w != .8f)
-            throw new AssertionError("Transformed fog method failed on JVM");
-        SkyFogBridge.stop();
     }
 
     static final class FixtureLoader extends ClassLoader {
@@ -318,9 +251,6 @@ public final class BridgeCompatibilityTest {
                 try { NameProtectBridge.prepare(BridgeCompatibilityTest.class.getClassLoader(), unsupported);
                     throw new AssertionError("Unknown text target accepted"); }
                 catch (IllegalArgumentException expectedFailure) { }
-                try { SkyBridge.install(BridgeCompatibilityTest.class.getClassLoader(), unsupported);
-                    throw new AssertionError("Unknown Sky target accepted"); }
-                catch (IllegalArgumentException expectedFailure) { }
             }
             try { NameProtectTransformer.transform(font, named ? 12111 : 26100); throw new AssertionError("Wrong namespace accepted"); }
             catch (IllegalArgumentException expectedFailure) { }
@@ -350,29 +280,11 @@ public final class BridgeCompatibilityTest {
             if (target >= 12111) {
                 if (!named) mouseOrder(test.read(client, "net/minecraft/class_11910"));
                 method(render, "getProjectionMatrixBuffer"); method(render, "getModelViewMatrix");
-                String levelState = named ? "net/minecraft/client/renderer/state/level/LevelRenderState" : "net/minecraft/class_11658";
-                String skyState = named ? "net/minecraft/client/renderer/state/level/SkyRenderState" : "net/minecraft/class_12076";
-                contract(test.read(client, levelState), named ? "skyRenderState" : "field_63087", "L" + skyState + ";", false);
-                contract(test.read(client, skyState), named ? "skyColor" : "field_63097", "I", false);
-                byte[] fog = test.read(client, named ? "net/minecraft/client/renderer/fog/FogRenderer" : "net/minecraft/class_758");
-                byte[] transformed = SkyTransformer.transform(fog, target);
-                if (calls(transformed, "net/onestep/visual/SkyFogBridge", named ? "filterInto" : "filter") == 0)
-                    throw new AssertionError("No fog return sites transformed");
-                for (int unsupported : new int[]{0, 26103, 26200}) {
-                    try { SkyTransformer.transform(fog, unsupported); throw new AssertionError("Unknown fog target accepted"); }
-                    catch (IllegalArgumentException expectedFailure) { }
-                }
-                try { SkyTransformer.transform(fog, named ? 12111 : 26100); throw new AssertionError("Wrong fog namespace accepted"); }
-                catch (IllegalArgumentException expectedFailure) { }
-                verify(transformed);
-                fogBehavior();
-                fogExecution(fog, target);
             }
             if (args.length == 4) {
                 fabricContracts(Path.of(args[3]), target);
-                SkyBridgeInstallationTest.check(test, client, Path.of(args[3]), target);
             }
-            System.out.println("PASS target " + target + ": real font/fog contracts, ASM analysis, isolated JVM text/fog behavior"
+            System.out.println("PASS target " + target + ": real font contracts, ASM analysis, isolated JVM text behavior"
                 + (args.length == 4 ? ", Fabric render events" : " (Fabric event jar not provided)"));
         }
     }

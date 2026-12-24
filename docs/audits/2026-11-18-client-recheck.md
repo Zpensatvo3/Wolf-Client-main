@@ -1,5 +1,7 @@
 # Client yeniden inceleme — 18 Kasım 2026
 
+> **Tarihsel kayıt:** Bu belge başlığındaki tarihteki kaynak, test ve teslim durumunu anlatır. Güncel katalog, tema, kaldırılan modüller ve doğrulama durumu için [dokümantasyon merkezine](../README.md) ve [yol haritasına](../../ROADMAP.md) başvur. Aşağıdaki modül sayıları, test çıktıları ve eski DLL bağlantıları kendi dönemlerine aittir.
+
 Bu dosya ilk incelemeyi ve ardından yapılan düzeltme/test teslimini birlikte kaydeder. Güncel uygulama ve teslim bilgileri üst bölümlerdedir; R01–R07 bulgu açıklamaları düzeltme öncesi tarihsel kanıtlardır.
 
 ## Doğrulanmış teslim — 18 Kasım 2026

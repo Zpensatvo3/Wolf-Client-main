@@ -70,7 +70,7 @@ int main()
 {
     using namespace module_settings;
     check_contract<sprint>({"stop_while_using_item"});
-    check_contract<strafe>({"mode", "air_strength", "ground_strength", "max_turn_deg", "sprint_only", "pause_on_hurt", "hurt_grace_ticks", "pause_while_sneaking", "pause_while_using_item", "stop_on_release"});
+    check_contract<strafe>({"mode", "hold_ticks", "jitter_ticks", "natural_gap", "sprint_only", "pause_on_hurt", "hurt_grace_ticks", "pause_while_sneaking", "pause_while_using_item"});
     check_contract<inv_walk>({"allow_containers", "allow_jump", "allow_sneak"});
     assert(inv_walk{}.allow_containers && inv_walk{}.allow_jump && !inv_walk{}.allow_sneak);
     check_contract<fast_place>({"delay"});
@@ -143,11 +143,11 @@ int main()
     assert(!auto_tool::schema()[1].visible);
     assert(tool.apply_config_settings(R"({"prefer_hotbar_only":false})"));
     assert(!tool.settings.read().prefer_hotbar_only);
-    assert(strafe{}.mode == 0 && strafe{}.air_strength == 65 && strafe{}.ground_strength == 35);
-    assert(strafe{}.max_turn_deg == 45 && !strafe{}.sprint_only && strafe{}.pause_on_hurt && strafe{}.pause_while_sneaking && !strafe{}.stop_on_release);
+    assert(strafe{}.mode == 0 && strafe{}.hold_ticks == 6 && strafe{}.jitter_ticks == 3 && strafe{}.natural_gap);
+    assert(strafe{}.sprint_only && strafe{}.pause_on_hurt && strafe{}.hurt_grace_ticks == 2 && strafe{}.pause_while_sneaking && strafe{}.pause_while_using_item);
     settings_fixture<strafe> strafe_cfg;
     assert(!strafe_cfg.apply_config_settings(R"({"mode":3})"));
-    assert(strafe_cfg.apply_config_settings(R"({"mode":1,"air_strength":150,"ground_strength":-5,"max_turn_deg":1})"));
-    assert(strafe_cfg.settings.read().mode == 1 && strafe_cfg.settings.read().air_strength == 100 && strafe_cfg.settings.read().ground_strength == 0 && strafe_cfg.settings.read().max_turn_deg == 5);
+    assert(strafe_cfg.apply_config_settings(R"({"mode":2,"hold_ticks":99,"jitter_ticks":-5,"natural_gap":false,"hurt_grace_ticks":40})"));
+    assert(strafe_cfg.settings.read().mode == 2 && strafe_cfg.settings.read().hold_ticks == 20 && strafe_cfg.settings.read().jitter_ticks == 0 && !strafe_cfg.settings.read().natural_gap && strafe_cfg.settings.read().hurt_grace_ticks == 10);
     std::cout << "Twelve utility schemas: defaults, stable keys, hidden fields, integer limits and atomic imports passed\n";
 }

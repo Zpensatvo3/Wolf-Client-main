@@ -1,5 +1,7 @@
 # Client eksikleri ve tutarlılık denetimi
 
+> **Tarihsel kayıt:** Bu belge başlığındaki tarihteki kaynak, test ve teslim durumunu anlatır. Güncel katalog, tema, kaldırılan modüller ve doğrulama durumu için [dokümantasyon merkezine](../README.md) ve [yol haritasına](../../ROADMAP.md) başvur. Aşağıdaki modül sayıları, test çıktıları ve eski DLL bağlantıları kendi dönemlerine aittir.
+
 Tarih: 17 Kasım 2026. Kapsam: mevcut yerel çalışma ağacı. Bu tur yalnız inceleme ve bu raporun hazırlanmasıdır; uygulama kodu, test dosyaları ve workflow'lar değiştirilmedi.
 
 ## Doğrulanmış DLL teslimi

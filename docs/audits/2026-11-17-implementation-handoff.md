@@ -1,5 +1,7 @@
 # OneStep: sonraki geliştirmeler için uygulama ve devir rehberi
 
+> **Tarihsel kayıt:** Bu belge başlığındaki tarihteki kaynak, test ve teslim durumunu anlatır. Güncel katalog, tema, kaldırılan modüller ve doğrulama durumu için [dokümantasyon merkezine](../README.md) ve [yol haritasına](../../ROADMAP.md) başvur. Aşağıdaki modül sayıları, test çıktıları ve eski DLL bağlantıları kendi dönemlerine aittir.
+
 Tarih: 17 Kasım 2026. Bu dosya inceleme ve iş tarifidir; bu turda uygulama kodu değiştirilmedi.
 
 ## Ana dal ve derleme önbelleği teslimi — 18 Kasım 2026
@@ -129,7 +131,7 @@ Bu alanları yeniden tasarlamadan önce aşağıdaki daha dar eksikleri ele al.
 
 ## B. Spotify snapshot zamanında geriye sıçrama ve kimlik
 
-**Dosyalar/semboller:** [spotify_source.cpp](../../src/modules/visual/spotify_source.cpp): `source::snapshot()`, `poll()`, `publish()`; [spotify_source.hpp](../../src/modules/visual/spotify_source.hpp): `now_playing`; [Test-VisualRuntime.py](../../scripts/Test-VisualRuntime.py); [spotify_snapshot_test.cpp](../../tests/spotify_snapshot_test.cpp).
+**Dosyalar/semboller:** `spotify_source.cpp`: `source::snapshot()`, `poll()`, `publish()`; `spotify_source.hpp`: `now_playing`; [Test-VisualRuntime.py](../../scripts/Test-VisualRuntime.py); `spotify_snapshot_test.cpp`.
 
 **Doğrulanmış kod davranışı:** Snapshot ilerleme eklemesini yalnız `0 < elapsed < 5` iken yapıyor. Eşik aşılınca eklenen süre sıfıra düşüyor. Monotonluk filtresi 1,5 saniyeden büyük düşüşü seek kabul edebiliyor. Ayrıca geçmiş snapshot kimliği yalnız `title`; sanatçı, albüm ve oturum ayrımı yok.
 
@@ -149,7 +151,7 @@ Bu alanları yeniden tasarlamadan önce aşağıdaki daha dar eksikleri ele al.
 
 ## C. Spotify başlangıç hatasında tekrar deneme
 
-**Dosyalar/semboller:** `spotify_source.cpp`: `start()`, `worker()` ve başlangıç hatasındaki `completion`; [spotify_hud.cpp](../../src/modules/visual/spotify_hud.cpp): `run()`, `on_enable()`; [runtime.cpp](../../src/app/runtime.cpp): `worker_interval`.
+**Dosyalar/semboller:** `spotify_source.cpp`: `start()`, `worker()` ve başlangıç hatasındaki `completion`; `spotify_hud.cpp`: `run()`, `on_enable()`; [runtime.cpp](../../src/app/runtime.cpp): `worker_interval`.
 
 **Kanıt:** COM başlangıcı başarısız olursa worker, çalışan bayrağını kapatıyor. HUD'un worker tarafı çalışmayan servisi yeniden başlatıyor. Ortak turda 5 ms bekleme var. Dolayısıyla kalıcı başlangıç hatasında sık thread oluşturma/sonlandırma mümkündür; bunun gerçek makinelerde görüldüğü ölçülmedi.
 
@@ -204,7 +206,7 @@ Bu alanları yeniden tasarlamadan önce aşağıdaki daha dar eksikleri ele al.
 
 ## F. Sky uniform konumu cache'i
 
-**Dosya/semboller:** [sky_panorama.cpp](../../src/modules/visual/sky_panorama.cpp): `runtime::initialize()`, `render()`, `renderer::shutdown()`; [Test-SkyShader.py](../../scripts/Test-SkyShader.py).
+**Dosya/semboller:** `sky_panorama.cpp`: `runtime::initialize()`, `render()`, `renderer::shutdown()`; `Test-SkyShader.py`.
 
 **Kanıt:** `render()` aynı program için `Panorama`, `PanoramaNext`, `Exposure`, `FogColor` ve diğer uniform isimlerini tekrar `GetUniformLocation()` ile arıyor. Kaynakta bu tekrar var; bunun önemli bir FPS darboğazı olduğu ölçülmedi.
 

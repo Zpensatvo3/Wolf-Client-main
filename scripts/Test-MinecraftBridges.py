@@ -14,7 +14,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 TARGETS = {"1.21.1": 12101, "1.21.4": 12104, "1.21.8": 12108, "1.21.11": 12111,
            "26.1": 26100, "26.1.1": 26101, "26.1.2": 26102}
-BRIDGES = ("NameProtectBridge", "NameProtectTransformer", "SkyBridge", "SkyFogBridge", "SkyTransformer")
+BRIDGES = ("NameProtectBridge", "NameProtectTransformer")
 
 
 def main():
@@ -48,18 +48,18 @@ def main():
         # Missing embedded resources must fail, rather than falling back to the
         # freshly compiled source later on the test JVM's classpath.
         for name in BRIDGES:
-            package = "nameprotect/net/onestep/privacy" if name.startswith("NameProtect") else "skybridge/net/onestep/visual"
+            package = "nameprotect/net/onestep/privacy"
             resource = ROOT / "assets" / package / (name + ".class")
             if not resource.is_file(): parser.error(f"Missing embedded bridge: {resource}")
         with tempfile.TemporaryDirectory(prefix="onestep-java-bridges-") as directory:
             classes = Path(directory) / "classes"
             library_cp = os.pathsep.join(str(p.resolve()) for p in libraries)
             sources = [ROOT / "src/bridge" / (name + ".java") for name in BRIDGES]
-            sources += [ROOT / "tests/BridgeCompatibilityTest.java", ROOT / "tests/SkyBridgeInstallationTest.java"]
+            sources += [ROOT / "tests/BridgeCompatibilityTest.java"]
             subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-g:none", "-cp", library_cp,
                             "-d", str(classes), *map(str, sources)], cwd=directory, check=True)
             for mode in ("source", "embedded"):
-                classpath = [classes] if mode == "source" else [ROOT / "assets/nameprotect", ROOT / "assets/skybridge", classes]
+                classpath = [classes] if mode == "source" else [ROOT / "assets/nameprotect", classes]
                 cp = os.pathsep.join([*map(str, classpath), library_cp])
                 for target in targets:
                     print(f"Checking {mode} bridge resources for {target}", flush=True)

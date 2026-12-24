@@ -6,6 +6,7 @@ namespace services::inventory
 {
     enum class hotbar_item_kind
     {
+        firework_rocket,
         sword,
         axe,
         mace

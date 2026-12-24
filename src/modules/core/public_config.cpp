@@ -157,7 +157,7 @@ bool modules::apply_public_config(const std::string& payload, std::string& messa
     return true;
 }
 
-std::string modules::export_keybind_config()
+std::string modules::export_keybind_config(bool extended)
 {
     std::string output = "{\"modules\":[";
     bool first = true;
@@ -165,8 +165,21 @@ std::string modules::export_keybind_config()
         if (!entry || !entry->supports_keybind()) continue;
         if (!first) output += ',';
         first = false;
+        const auto bindings = entry->bindings();
         output += "{\"id\":\"" + config_json::escape(entry->get_id()) + "\",\"keybind\":" +
-            std::to_string(entry->get_keybind()) + "}";
+            std::to_string(bindings[0].code);
+        if (extended && (bindings[0].pack() != bindings[0].code || bindings[1].code)) {
+            output += ",\"hotkeys\":[";
+            bool comma = false;
+            for (const auto& key : bindings) {
+                if (!key.code) continue;
+                if (comma) output += ',';
+                output += std::to_string(key.pack());
+                comma = true;
+            }
+            output += ']';
+        }
+        output += '}';
     }
     return output + "]}";
 }
@@ -180,7 +193,24 @@ bool modules::apply_keybind_config(const std::string& payload, std::string& mess
         message = "Invalid keybind profile."; return false;
     }
     std::set<std::string> seen;
-    std::vector<std::pair<module*, int>> pending;
+    std::vector<std::pair<module*, hotkeys>> pending;
+    auto decode = [](const config_json::value& row, hotkeys& keys) {
+        const int primary = *row.find("keybind")->integer();
+        keys[0].code = platform::keys::binding_allowed(primary) ? primary : 0;
+        auto* list = row.find("hotkeys");
+        if (!list) return true;
+        if (list->type != kind::array || list->items.empty() || list->items.size() > keys.size()) return false;
+        std::set<int> codes;
+        int index = 0;
+        for (const auto& item : list->items) {
+            const int bits = item.integer().value_or(-1);
+            if (bits < 1 || bits > 8191) return false;
+            auto k = hotkey::unpack(bits);
+            if (!k.code || !platform::keys::binding_allowed(k.code) || int(k.mode)>2 || !codes.insert(k.code).second) return false;
+            keys[index++] = k;
+        }
+        return keys[0].code == primary;
+    };
     const config_json::value *click_modern = nullptr, *click_legit = nullptr, *click_blatant = nullptr;
     for (const auto& entry : list->items) {
         const auto* id = entry.type == kind::object ? entry.find("id") : nullptr;
@@ -190,18 +220,23 @@ bool modules::apply_keybind_config(const std::string& payload, std::string& mess
             !seen.insert(id->text).second || !value || !platform::keys::valid(*value)) {
             message = "Invalid or duplicate keybind entry; no changes applied."; return false;
         }
+        hotkeys keys{};
+        if (!decode(entry, keys)) { message = "Invalid hotkey list."; return false; }
         if (id->text == "click_aim_assist") { click_modern = &entry; continue; }
         if (id->text == "legit_click_aim_assist") { click_legit = &entry; continue; }
         if (id->text == "blatant_click_aim_assist") { click_blatant = &entry; continue; }
         if (auto* target = find_module_by_id(id->text); target && target->supports_keybind())
-            pending.emplace_back(target, platform::keys::binding_allowed(*value) ? *value : 0);
+            pending.emplace_back(target, keys);
     }
     // Modern binding wins; otherwise the nonzero Legit binding wins ties.
     const auto* selected = click_modern ? click_modern : click_legit;
     if (!selected || (!click_modern && *selected->find("keybind")->integer() == 0)) selected = click_blatant ? click_blatant : selected;
-    if (selected) if (auto* target = find_module_by_id("click_aim_assist"))
-        pending.emplace_back(target, platform::keys::binding_allowed(*selected->find("keybind")->integer()) ? *selected->find("keybind")->integer() : 0);
-    for (const auto& [target, value] : pending) target->set_keybind(value);
+    if (selected) if (auto* target = find_module_by_id("click_aim_assist")) {
+        hotkeys keys{};
+        decode(*selected, keys);
+        pending.emplace_back(target, keys);
+    }
+    for (const auto& [target, keys] : pending) target->set_bindings(keys);
     message = "Keybinds loaded.";
     return true;
 }

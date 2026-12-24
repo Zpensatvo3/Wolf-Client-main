@@ -7,7 +7,6 @@
 #include "../gui/gui.hpp"
 #include "../loader/loader_ui.hpp"
 #include "../modules/module_lifecycle.hpp"
-#include "../modules/visual/spotify_source.hpp"
 #include "../platform/adapter/game_adapter.hpp"
 #include "../platform/jni/jvm_session.hpp"
 #include "../platform/test_crash_report.hpp"
@@ -44,18 +43,20 @@ namespace
         bool modules_started = false;
         bool renderer_started = false;
         bool configs_started = false;
+        // Own the worker on the runtime stack. At process exit Windows has
+        // already stopped other threads before DLL static destruction runs.
+        std::thread cloud_worker;
 
         ~runtime_services()
         {
             gui::should_unload.store(true, std::memory_order_release);
             if (configs_started) {
-                configs::cloud::stop();
+                configs::cloud::stop(cloud_worker);
                 configs::shutdown();
             }
             loader_ui::closing();
             gui::draw = false;
             if (renderer_started) gui::shutdown();
-            modules::spotify::source::instance().shutdown();
             services::game::client_bridge::shutdown();
             services::game::world_bridge::shutdown();
             services::game::inventory_bridge::shutdown();
@@ -111,7 +112,7 @@ void app::run()
 
         services.configs_started = true;
         configs::initialize();
-        if (configs::get_snapshot().success) configs::cloud::start();
+        if (configs::get_snapshot().success) configs::cloud::start(services.cloud_worker);
 
         module_loop loop;
         while (!emergency_exit_pressed() && !gui::should_unload)

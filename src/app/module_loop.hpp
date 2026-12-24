@@ -13,7 +13,7 @@ namespace app
     public:
         void tick(::cache& game);
     private:
-        std::unordered_map<modules::module*, modules::key_edge> keys_;
+        std::unordered_map<modules::module*, modules::hotkey_input> keys_;
         bool notifications_initialized_ = false;
     };
 }

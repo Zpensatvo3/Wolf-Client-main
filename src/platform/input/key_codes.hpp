@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <string>
 #include <string_view>
 
@@ -43,9 +44,14 @@ namespace platform::keys
     };
     static_assert(sizeof(keyboard) / sizeof(keyboard[0]) == 104);
     constexpr bool valid(int code) { return (code >= 0 && code <= 255) || code == num_enter; }
+    // Index the physical layout once, including the extended keypad Enter code.
+    inline constexpr auto by_code = [] {
+        std::array<const key*, num_enter + 1> index{};
+        for (const auto& item : keyboard) index[item.code] = &item;
+        return index;
+    }();
     constexpr const key* find(int code) {
-        for (const auto& item : keyboard) if (item.code == code) return &item;
-        return nullptr;
+        return valid(code) ? by_code[code] : nullptr;
     }
     constexpr unsigned scan_for(int code) { const auto* item = find(code); return item ? item->scan : 0; }
     constexpr const char* reserved_reason(int code) {
@@ -60,9 +66,11 @@ namespace platform::keys
         return valid(code) && code != 0 && code != 0x1b && code != 0x23 &&
             code != 0x5b && code != 0x5c && code != 0x01 && code != 0x02;
     }
-    constexpr bool assignable(int code) { return find(code) && !reserved_reason(code); }
+    constexpr bool assignable(int code) { return (find(code) || code == 1 || code == 2 || (code >= 4 && code <= 6)) && !reserved_reason(code); }
     inline std::string label(int code) {
         if (code == 0) return "none";
+        if (code == 0x2c) return "Print Screen";
+        if (code == 4 || code == 5 || code == 6) return "Mouse " + std::to_string(code-1);
         if (code == num_enter) return "Num Enter";
         if (code >= 0x60 && code <= 0x69) return "Num " + std::to_string(code - 0x60);
         if (code == 0x6a) return "Num *";

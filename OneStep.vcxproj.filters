@@ -1646,6 +1646,9 @@
     <ClInclude Include="src\ui\friends_page.hpp">
       <Filter>Header Files\src\ui</Filter>
     </ClInclude>
+    <ClInclude Include="src\ui\panel_motion.hpp">
+      <Filter>Header Files\src\ui</Filter>
+    </ClInclude>
     <ClInclude Include="src\ui\themes_page.hpp">
       <Filter>Header Files\src\ui</Filter>
     </ClInclude>
@@ -1853,12 +1856,6 @@
     </None>
     <None Include="src\modules\settings_manifest.json">
       <Filter>Header Files\src\modules</Filter>
-    </None>
-    <None Include="assets\icons\spotify-2015-seeklogo.png">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="assets\icons\spotify.svg">
-      <Filter>Source Files</Filter>
     </None>
     <None Include="src\sdk\minecraft\common\manifest.json">
       <Filter>Header Files\src\sdk\minecraft\common</Filter>

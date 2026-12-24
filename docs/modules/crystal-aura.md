@@ -75,9 +75,9 @@ hasar sınırları tekrar kontrol edilir.
 
 ## Ayarlar ve tanılama
 
-Targets, Place/Break Crystals, Auto Switch, Restore Slot, Place Obsidian Support,
+Güncel şema `src/modules/combat/settings/crystal_aura_settings.hpp` içindedir. Targets (Players, Players + Mobs, Mobs Only (Test)), Place/Break Crystals, Auto Switch, Restore Slot, Place Obsidian Support,
 Target/Place/Break Range, Place/Break Delay, Self / Friend Protection,
-Minimum Target Damage, Maximum Self Damage, Slot Switch Delay ve Result Timeout.
+Minimum Target Damage, Maximum Self Damage, Slot Switch Delay ve Result Timeout. Varsayılan menziller hedef 6, yerleştirme 4,5, kırma 3 blok; min hedef hasarı 2, max kendi hasarı 12, sonuç bekleme 1200 ms'dir.
 
 Durum alanı eksik kristal, geçersiz taban, manuel slot molası, yetersiz hedef
 hasarı, self/friend limiti, Weakness, sunucu teyidi, timeout ve Java hatasını

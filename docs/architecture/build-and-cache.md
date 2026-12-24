@@ -1,12 +1,12 @@
 # Derleme performansı ve önbellek
 
-## Ölçülen başlangıç durumu
+## Tarihsel başlangıç ölçümü
 
 18 Kasım 2026 tarihli [44344276834 numaralı çalıştırma](https://github.com/Zpensatvo3/Wolf-Client-main/actions/runs/44344276834) toplam 14 dakika 28 saniye sürdü. İlk test job'ı 1 dakika 20 saniye, Windows Java kontrolleri 1 dakika 11 saniye, Release DLL adımı 11 dakika 33 saniye ve artifact yüklemesi 2 saniyeydi. Logda 128 C/C++ kaynak dosyasının derlendiği görüldü.
 
 Workflow `-Clean` ile MSBuild `Rebuild` çalıştırıyor, her çalıştırmada yeni Windows ortamı açılıyor ve derleme önbelleği kullanılmıyordu. Yerel Release derlemesinde PCH ve `/MP` zaten açıktı.
 
-## Yeni düzen
+## Önbellek düzeni
 
 Her iki Windows workflow'u `Build-Release.ps1 -CompilerCache -Timing` kullanır. Mozilla sccache v0.16.0, GitHub Actions cache backend'ine derleme sonuçlarını kaydeder. Önbellek kimliği kaynak/başlık içeriklerinden, derleyiciden ve derleme seçeneklerinden türetilir; farklı Minecraft hedeflerinin tanımları birbirinin çıktısı yerine kullanılmaz. Link, kaynak paketleme ve paketlenmiş Java sözleşme kontrolleri normal derleme akışında kalır.
 
@@ -64,8 +64,8 @@ Aynı commit'in 1.21.11 hedefi [ikinci çalıştırmada](https://github.com/Zpen
 
 İkinci çalıştırmanın ayrıntılı sayacı: 127 hit, 1 miss, 0 derleme hatası, 0 cache okuma hatası, 0 cache dışı derleme ve **1 cache yazma hatası**. Bu yazma hatası derlemeyi/artifact yüklemesini engellemedi; ayrıntılı hata nedeni normal logda yok. Dolayısıyla %100 hit veya tüm cache işlemlerinde sıfır hata iddia edilmez. İlk 1.21.11 çalıştırmasında 128 sonuç başarıyla yazılmıştı.
 
-- [Güncel 1.21.11 DLL](https://github.com/Zpensatvo3/Wolf-Client-main/actions/runs/44394889306/artifacts/14471370175): `Onestep-1.21.11-Windows-x64`.
-- [Güncel 1.21.1 DLL](https://github.com/Zpensatvo3/Wolf-Client-main/actions/runs/44390600356/artifacts/14467624332): `Onestep-Windows-x64`.
+- [18 Kasım 1.21.11 DLL](https://github.com/Zpensatvo3/Wolf-Client-main/actions/runs/44394889306/artifacts/14471370175): `Onestep-1.21.11-Windows-x64`.
+- [18 Kasım 1.21.1 DLL](https://github.com/Zpensatvo3/Wolf-Client-main/actions/runs/44390600356/artifacts/14467624332): `Onestep-Windows-x64`.
 - Diğer beş sürümün çıktıları yukarıdaki genel workflow'un artifact listesindedir.
 
 Windows compiler launcher argüman/Unicode/hata kodu testi her iki çalıştırmada geçti. Yerelde altyapı, repository hygiene, önbellek sözleşme kontrolleri ve tam C++ offline paketi geçti; workflow YAML dosyaları actionlint ile doğrulandı.

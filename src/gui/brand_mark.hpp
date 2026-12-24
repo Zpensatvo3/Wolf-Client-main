@@ -119,15 +119,6 @@ namespace gui::brand_mark
         draw->AddCircleFilled(c, r * 0.72f, detail::with_alpha(accent, 0.14f), 20);
         draw->AddRect(bmin, bmax, IM_COL32(255, 255, 255, 20), rounding, 0, 1.0f);
         draw->AddRect(bmin, bmax, detail::with_alpha(accent, 0.38f), rounding, 0, 1.0f);
-        if (r >= 10.0f)
-        {
-            const float glint_inset = (std::min)(rounding, r * 0.45f);
-            draw->AddLine(
-                ImVec2(bmin.x + glint_inset, bmin.y + 1.0f),
-                ImVec2(bmax.x - glint_inset, bmin.y + 1.0f),
-                detail::with_alpha(accent_hi, 0.54f), 1.0f);
-        }
-
         draw_monogram(draw, c, r * 1.28f, accent, accent_hi);
     }
 }

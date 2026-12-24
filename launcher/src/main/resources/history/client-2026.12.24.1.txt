@@ -1,0 +1,3 @@
+• TriggerBot and Shield Breaker now coordinate axe swaps.
+• Adaptive aim uses the nearest visible body zone and respects mouse sensitivity.
+• Updates include signed release notes and file integrity checks.

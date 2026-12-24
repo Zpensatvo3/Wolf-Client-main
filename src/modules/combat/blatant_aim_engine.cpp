@@ -23,8 +23,24 @@ namespace
 {
 	using steady_clock = std::chrono::steady_clock;
 	std::mt19937_64 random_engine(std::random_device{}());
-void deactivate(blatant_aim_engine::runtime& state)
+	double read_sensitivity(const maps::MinecraftClient& client)
 	{
+		auto options = client.options.get();
+		if (platform::jni_context::clear_exception() || !options || !options.getMouseSensitivity.is_valid()) return -1;
+		auto setting = options.getMouseSensitivity.call();
+		if (platform::jni_context::clear_exception() || !setting) return -1;
+		auto object = setting.getValue.call();
+		if (platform::jni_context::clear_exception() || !object) return -1;
+		maps::Double value(object.object_instance, false);
+		if (!value.doubleValue.is_valid()) return -1;
+		const double raw = value.doubleValue.call();
+		return !platform::jni_context::clear_exception() && raw >= 0 && raw <= 1 ? raw : -1;
+	}
+
+	void deactivate(blatant_aim_engine::runtime& state)
+	{
+		state.adaptive = {};
+		state.mouse = {};
 		state.active = false;
 		state.last_update = {};
 	}
@@ -106,7 +122,7 @@ void deactivate(blatant_aim_engine::runtime& state)
 		const double height = box.maxY.get() - box.minY.get();
 		return {
 			(box.minX.get() + box.maxX.get()) * 0.5,
-			box.minY.get() + height * std::clamp(ratio, 0.35, 0.78),
+			box.minY.get() + height * std::clamp(ratio, 0.15, 0.90),
 			(box.minZ.get() + box.maxZ.get()) * 0.5
 		};
 	}
@@ -213,42 +229,40 @@ void deactivate(blatant_aim_engine::runtime& state)
 		maths::vector3d point{};
 		maths::angles delta{};
 		std::string name{};
-		int id = -1;
+		int id = -1, zone = -1;
 		double distance = 0.0;
 		double angle = (std::numeric_limits<double>::max)();
 		bool valid = false;
 	};
 
 	bool choose_adaptive_point(
-		const maps::Box& box,
-		const maps::ClientWorld& world,
-		const maps::ClientPlayerEntity& player,
-		const maths::vector3d& eye,
-		const maths::angles& view,
-		maths::vector3d& point,
-		maths::angles& delta,
-		double& angle)
+		const maps::Box& box, const maps::ClientWorld& world,
+		const maps::ClientPlayerEntity& player, const maths::vector3d& eye,
+		const maths::angles& view, int previous, double fov, candidate& out)
 	{
-		constexpr std::array<double, 3> ratios{ 0.48, 0.59, 0.70 };
-		bool found = false;
-		double best = (std::numeric_limits<double>::max)();
-		for (double ratio : ratios)
+		using namespace blatant_aim_engine;
+		struct zone_point { maths::vector3d point; maths::angles delta; double angle; };
+		std::array<zone_point, zones.size()> points{};
+		std::array<int, zones.size()> order{0,1,2,3};
+		for (int i : order)
 		{
-			const maths::vector3d sample = point_at_ratio(box, ratio);
-			if (!has_line_of_sight(world, player, eye, sample))
-				continue;
-			maths::angles sample_delta{};
-			const double sample_angle = angular_distance(eye, sample, view, &sample_delta);
-			if (sample_angle < best)
-			{
-				best = sample_angle;
-				point = sample;
-				delta = sample_delta;
-				angle = sample_angle;
-				found = true;
-			}
+			auto& sample = points[i];
+			sample.point = point_at_ratio(box, zones[i]);
+			sample.angle = angular_distance(eye, sample.point, view, &sample.delta);
 		}
-		return found;
+		auto score = [&](int i) { return zone_score(points[i].delta.pitch, i, previous); };
+		std::sort(order.begin(), order.end(), [&](int a, int b) { return score(a) < score(b); });
+		for (int i : order)
+		{
+			const auto& sample = points[i];
+			if (sample.angle > fov || !has_line_of_sight(world, player, eye, sample.point)) continue;
+			out.point = sample.point;
+			out.delta = sample.delta;
+			out.angle = sample.angle;
+			out.zone = i;
+			return true;
+		}
+		return false;
 	}
 }
 
@@ -353,15 +367,17 @@ void blatant_aim_engine::run(::cache& cache, config& settings, runtime& state)
 			if (distance > settings.max_distance)
 				continue;
 
-			maths::vector3d point{};
-			maths::angles delta{};
-			double angle = (std::numeric_limits<double>::max)();
+			candidate sample{};
+			auto& point = sample.point;
+			auto& delta = sample.delta;
+			auto& angle = sample.angle;
 			bool visible = false;
 
 			if (settings.point == aim_point::adaptive)
 			{
 				visible = choose_adaptive_point(
-					box, cache.world, cache.player, eye, view, point, delta, angle);
+					box, cache.world, cache.player, eye, view,
+					state.adaptive.id == id ? state.adaptive.zone : -1, fov_radius, sample);
 			}
 			else
 			{
@@ -390,6 +406,7 @@ void blatant_aim_engine::run(::cache& cache, config& settings, runtime& state)
 				best.delta = delta;
 				best.name = name;
 				best.id = id;
+				best.zone = sample.zone;
 				best.distance = distance;
 				best.angle = angle;
 				best.valid = true;
@@ -440,19 +457,34 @@ void blatant_aim_engine::run(::cache& cache, config& settings, runtime& state)
 			state.random_target_id = -1;
 		}
 
-		if (std::abs(best.delta.yaw) > 0.12f || std::abs(best.delta.pitch) > 0.12f)
+		if (settings.point == aim_point::adaptive)
 		{
-			// Time based response keeps the same feel when the worker loop stalls or
-			// runs at a slightly different frequency.
-			const float response = 8.0f + settings.strength * 38.0f;
-			const float blend = 1.0f - std::exp(-response * delta_time);
-			const float maximum_yaw = (180.0f + 720.0f * settings.strength) * delta_time;
-			const float maximum_pitch = (130.0f + 520.0f * settings.strength) * delta_time;
-			const float yaw_step = std::clamp(best.delta.yaw * blend, -maximum_yaw, maximum_yaw);
-			const float pitch_step = std::clamp(best.delta.pitch * blend, -maximum_pitch, maximum_pitch);
+			// While airborne, keep the current sight line if it still crosses the
+			// visible inner column. Re-select the nearest zone every update.
+			if (best.entity.isOnGround.is_valid() && !best.entity.isOnGround.call() &&
+				!platform::jni_context::clear_exception())
+			{
+				const double horizontal = std::hypot(best.point.x - eye.x, best.point.z - eye.z);
+				const double y = eye.y - horizontal * std::tan(view.pitch * 0.017453292519943295);
+				const double low = best.box.minY.get(), height = best.box.maxY.get() - low;
+				const maths::vector3d level_point{best.point.x, y, best.point.z};
+				if (inside_column(y, low, height) &&
+					has_line_of_sight(cache.world, cache.player, eye, level_point))
+					best.delta.pitch = 0.f;
+			}
+			best.delta.pitch = state.adaptive.follow(best.id, best.zone, best.delta.pitch, delta_time);
+		}
+		else state.adaptive = {};
 
-			cache.player.yaw.set(view.yaw + yaw_step);
-			cache.player.pitch.set(std::clamp(view.pitch + pitch_step, -90.0f, 90.0f));
+		const double sensitivity = read_sensitivity(cache.instance);
+		if (sensitivity >= 0) state.mouse.begin(best.id, sensitivity);
+		else state.mouse = {};
+		const auto correction = step(settings, best.delta.yaw, best.delta.pitch, delta_time,
+			std::chrono::duration<double>(now.time_since_epoch()).count(), &state.mouse);
+		if (correction.yaw != 0.f || correction.pitch != 0.f)
+		{
+			if (correction.yaw != 0.f) cache.player.yaw.set(view.yaw + correction.yaw);
+			if (correction.pitch != 0.f) cache.player.pitch.set(std::clamp(view.pitch + correction.pitch, -90.0f, 90.0f));
 			if (platform::jni_context::clear_exception())
 			{
 				deactivate(state);

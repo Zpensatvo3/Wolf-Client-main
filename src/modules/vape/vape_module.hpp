@@ -23,7 +23,6 @@ namespace modules
     private:
         using options = vape_settings::config;
         options settings;
-        bool advanced_open = false;
         std::mutex settings_mutex;
         std::atomic_bool reset_requested{true};
         std::unique_ptr<vape_bridge::runtime> state;

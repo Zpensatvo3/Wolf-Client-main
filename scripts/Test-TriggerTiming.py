@@ -39,6 +39,7 @@ public final class TriggerTimingTest {
         boolean using;
         final Inventory inv=new Inventory();
         public Inventory inventory() { return inv; }
+        public Inventory cooldowns() { return inv; }
         public float cooldown(float delta) { return cooldown; }
         public boolean using() { return using; }
         boolean grounded=true, sprinting;
@@ -53,6 +54,12 @@ public final class TriggerTimingTest {
     public static class Animal extends Mob {}
     public static class Inventory {
         public int slot;
+        int checks, blockAt = Integer.MAX_VALUE;
+        final Object baseItem = new Object();
+        Object lastKey;
+        public boolean empty() { return false; }
+        public Object item() { return baseItem; }
+        public boolean cooling(Object key) { lastKey=key; return ++checks >= blockAt; }
         public Object stack(int slot) { return this; }
     }
     public static class Hit { public Entity entity; Hit(Entity e) { entity=e; } }
@@ -67,6 +74,10 @@ public final class TriggerTimingTest {
         public Entity camera() { return player; }
         public Hit pick(Entity p, double blocks, double entities, float delta) {
             raycasts++; return new Hit(fresh);
+        }
+        static Client active;
+        public static Hit staticPick(Entity p, double blocks, double entities, float delta) {
+            return active.pick(p,blocks,entities,delta);
         }
         public void attack(Player p, Entity e) { attacks++; p.cooldown=0; p.ticks=0; }
     }
@@ -87,6 +98,7 @@ public final class TriggerTimingTest {
         triggerFlying, triggerClimbing, triggerRiding, triggerSprinting, triggerBlind, triggerId,
         triggerAttack, triggerSwing, triggerAlive, triggerInvisible, triggerUsing, triggerCamera,
         triggerBlockRange, triggerEntityRange, triggerPick;
+    Method triggerCooldowns, triggerIsCooling, triggerEmpty, triggerItem;
     Object triggerBlindness=new Object(), triggerHand=new Object();
     TriggerTimingTest() throws Exception {
         player=Client.class.getField("player"); world=Client.class.getField("world");
@@ -96,6 +108,10 @@ public final class TriggerTimingTest {
         triggerFall=Player.class.getField("fall");
         triggerInventory=Player.class.getMethod("inventory"); triggerStack=Inventory.class.getMethod("stack",int.class);
         triggerCooldown=Player.class.getMethod("cooldown",float.class);
+        triggerCooldowns=Player.class.getMethod("cooldowns");
+        triggerIsCooling=Inventory.class.getMethod("cooling",Object.class);
+        triggerEmpty=Inventory.class.getMethod("empty");
+        triggerItem=Inventory.class.getMethod("item");
         triggerGround=Player.class.getMethod("ground");
         triggerWater=triggerSwimming=triggerFlying=triggerClimbing=triggerSprinting=Player.class.getMethod("sprint");
         triggerRiding=Player.class.getMethod("no");
@@ -122,6 +138,13 @@ public final class TriggerTimingTest {
     boolean triggerLeftDown(Object c) { return true; }
     void prepareTriggerSimulation() {}
     void simulateTriggerClick(Object c, Object p, Object w, long generation, long manual) {}
+    // Timing fixture has no rockets. The paired bridge tests exercise actual slot swaps.
+    int preHitOrigin=-1;
+    float preHitCharge;
+    long preHitStarted;
+    boolean triggerSword(Object stack) { return false; }
+    long preHitRetryAfter;
+    int preHitPreference(Object p,Object w,Object inv,int slot) { return 0; }
     boolean triggerWeapon(Object p, Object w, Object inv, int slot, int weapon) { return true; }
     void shieldFinishTrigger(boolean consumed) {}
     int shieldPrepare(Object c,Object p,Object w,Object m,Object e,boolean fromTrigger) { return -1; }
@@ -140,6 +163,25 @@ public final class TriggerTimingTest {
     void enter(Entity e) { c.hit=new Hit(e); c.fresh=e; }
     static void check(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
     public static void main(String[] args) throws Exception {
+        for (int version : new int[]{12101,12111,26100}) {
+            TriggerTimingTest t=new TriggerTimingTest();
+            t.target=version;
+            if (version>=12111) {
+                Client.active=t.c;
+                t.triggerPick=Client.class.getMethod("staticPick",Entity.class,double.class,double.class,float.class);
+            }
+            Inventory inv=t.c.player.inv;
+            inv.blockAt=1;
+            t.run();
+            check(t.c.attacks==0 && inv.lastKey==(version==12101 ? inv.baseItem : inv),"wrong item cooldown key");
+            inv.blockAt=Integer.MAX_VALUE;
+            t.run();
+            check(t.c.attacks==1,"expired item cooldown still blocks");
+        }
+        TriggerTimingTest late=new TriggerTimingTest();
+        late.c.player.inv.blockAt=2;
+        late.run();
+        check(late.c.attacks==0 && late.c.player.inv.checks==2,"missed final item cooldown");
         TriggerTimingTest skip=new TriggerTimingTest();
         skip.miss=100; skip.run();
         Entity target=skip.c.hit.entity;
@@ -217,7 +259,7 @@ methods = "\n".join(method(signature) for signature in (
     "private void triggerCycle(", "private void ensureTriggerCycle(",
     "public void cancelTrigger()", "private void resetTriggerCycle()",
     "private Object triggerFresh(", "private boolean triggerEligible(",
-    "private void executeTrigger(",
+    "private boolean triggerItemReady(", "private void triggerStrike(", "private void executeTrigger(",
 ))
 assert methods.count("System.nanoTime()") == 1
 fixture = fixture.replace("METHODS", methods.replace("System.nanoTime()", "this.now"))

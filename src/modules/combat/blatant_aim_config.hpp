@@ -9,6 +9,9 @@ namespace blatant_aim_engine
         float fov = 60.f, max_distance = 4.5f, strength = .30f;
         aim_point point = aim_point::body;
         bool only_weapon = false, last_target = false, target_invisibles = true;
+        bool slowdown = true;
+        float slowdown_strength = 75, slowdown_radius = 8, minimum_speed = 15, slowdown_curve = 1.5f;
+        float deadzone = .5f;
         bool operator==(const config&) const = default;
     };
     inline std::span<const modules::settings::descriptor<config>> schema()

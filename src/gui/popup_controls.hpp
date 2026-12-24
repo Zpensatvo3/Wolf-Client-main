@@ -66,7 +66,7 @@ namespace gui::popup_controls
             draw->AddPolyline(check, 3, tint(accent, 1.f), 0, 1.6f);
             ImGui::SetItemDefaultFocus();
         }
-        if (hovered && display != text) ImGui::SetTooltip("%s", text ? text : "");
+        if (hovered && display != text) typography::tooltip(text, font);
         return clicked;
     }
 }

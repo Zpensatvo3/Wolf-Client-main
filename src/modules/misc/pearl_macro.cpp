@@ -161,6 +161,7 @@ void modules::pearl_macro::run(::cache& cache)
 void modules::pearl_macro::on_disable(::cache& cache)
 {
     if constexpr (mc::target.build_id == 12111) {
+        generation_.fetch_add(1, std::memory_order_release);
         reset_requested_.store(true, std::memory_order_release);
         if (!native_fallback_.load(std::memory_order_acquire)) return;
     }
@@ -175,42 +176,43 @@ void modules::pearl_macro::render_overlay()
     try {
         jni::frame frame{96};
         if (reset_requested_.exchange(false, std::memory_order_acq_rel) || !enabled) {
-            if (!bridge::release_pearl()) { reset_requested_.store(true, std::memory_order_release); return; }
-            state = State::IDLE; next_action = {}; if (!enabled) return;
+            active_cycle_ = false;
+            active_generation_ = 0;
+            if (!bridge::cancel_pearl()) { reset_requested_.store(true, std::memory_order_release); return; }
+            if (!enabled) return;
         }
-        bridge::pearl_snapshot observed;
-        const auto backend = bridge::capture_pearl(observed);
+        if (!active_cycle_) {
+            active_generation_ = generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
+            active_cycle_ = true;
+        }
+        const auto settings = settings_.read();
+        bool still_active = false;
+        const auto backend = bridge::tick_pearl(
+            true, generation_, active_generation_, settings.switch_delay, settings.return_delay, still_active);
         if (backend == services::game::hybrid::result::native_fallback) {
-            state = State::IDLE; next_action = {}; native_fallback_.store(true, std::memory_order_release); return;
+            active_cycle_ = false;
+            active_generation_ = 0;
+            native_fallback_.store(true, std::memory_order_release);
+            return;
         }
-        const auto stop = [&] { bridge::release_pearl(); state = State::IDLE; next_action = {}; enabled = false; };
-        if (backend != services::game::hybrid::result::ready) { stop(); return; }
-        const auto settings = settings_.read(); const auto now = steady_clock::now();
-        if (state == State::IDLE) {
-            int chosen = -1;
-            for (int i = 0; i < 9; ++i) if (observed.pearls[i]) { chosen = i; break; }
-            if (chosen < 0 || !bridge::begin_pearl(observed, chosen)) { stop(); return; }
-            state = State::WAIT_SWITCH;
-            next_action = now + std::chrono::milliseconds(std::clamp(settings.switch_delay, 0, 150)); return;
+        if (backend != services::game::hybrid::result::ready || !still_active) {
+            bridge::cancel_pearl();
+            active_cycle_ = false;
+            active_generation_ = 0;
+            enabled = false;
         }
-        if (!observed.owned) { stop(); return; }
-        if (now < next_action) return;
-        if (state == State::WAIT_SWITCH) {
-            if (!bridge::use_pearl()) { stop(); return; }
-            state = State::HOLD_USE; next_action = now + std::chrono::milliseconds(55); return;
-        }
-        if (state == State::HOLD_USE) {
-            state = State::WAIT_RETURN;
-            next_action = now + std::chrono::milliseconds(std::clamp(settings.return_delay, 0, 250)); return;
-        }
-        if (state == State::WAIT_RETURN) stop();
     } catch (...) { platform::jni_context::clear_exception(); on_render_shutdown(); enabled = false; }
 }
 
 void modules::pearl_macro::on_render_shutdown()
 {
-    services::game::world_bridge::release_pearl();
-    if (!native_fallback_.load(std::memory_order_acquire)) { state = State::IDLE; next_action = {}; }
+    services::game::world_bridge::cancel_pearl();
+    if (!native_fallback_.load(std::memory_order_acquire)) {
+        active_cycle_ = false;
+        active_generation_ = 0;
+        state = State::IDLE;
+        next_action = {};
+    }
 }
 
 void modules::pearl_macro::render_options()

@@ -52,7 +52,7 @@ namespace gui::control_draw
     {
         center.x = std::floor(center.x) + .5f;
         center.y = std::floor(center.y) + .5f;
-        constexpr float arm = 5.8f, half_stroke = .85f, rotation = .70710678f;
+        constexpr float arm = 7.4f, half_stroke = .95f, rotation = .70710678f;
         const ImVec2 outline[] = {
             {-half_stroke, -arm}, {half_stroke, -arm}, {half_stroke, -half_stroke},
             {arm, -half_stroke}, {arm, half_stroke}, {half_stroke, half_stroke},
@@ -65,5 +65,30 @@ namespace gui::control_draw
                 center.y + (outline[i].x + outline[i].y) * rotation);
         // One AA silhouette avoids double blending where two diagonal lines meet.
         draw->AddConcavePolyFilled(points, 12, color);
+    }
+
+    inline void close_button_icon(ImVec2 center)
+    {
+        auto* draw = ImGui::GetWindowDrawList();
+        const bool hover = ImGui::IsItemHovered();
+        if (hover) draw->AddCircleFilled(center, 12.f, IM_COL32(255,255,255,22), 24);
+        close_icon(draw, center, hover ? IM_COL32_WHITE : IM_COL32(197,197,207,255));
+    }
+
+    inline void trash_icon(ImDrawList* draw, ImVec2 center, ImU32 color)
+    {
+        const float x = std::round(center.x), y = std::round(center.y);
+        constexpr float stroke = 1.55f;
+        draw->AddLine({x-7,y-5}, {x+7,y-5}, color, stroke);
+        draw->AddLine({x-2,y-7.5f}, {x+2,y-7.5f}, color, stroke);
+        draw->PathLineTo({x-5.5f,y-3.5f});
+        draw->PathLineTo({x-5,y+5});
+        draw->PathBezierCubicCurveTo({x-5,y+7},{x-4,y+7},{x-3,y+7});
+        draw->PathLineTo({x+3,y+7});
+        draw->PathBezierCubicCurveTo({x+4,y+7},{x+5,y+7},{x+5,y+5});
+        draw->PathLineTo({x+5.5f,y-3.5f});
+        draw->PathStroke(color, 0, stroke);
+        for (float dx : {-1.7f, 1.7f})
+            draw->AddLine({x+dx,y-2}, {x+dx,y+4}, color, 1.3f);
     }
 }

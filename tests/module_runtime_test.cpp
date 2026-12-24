@@ -37,6 +37,24 @@ int main()
     modules::key_edge initial;
     assert(initial.sample(65, true, true));
 
+    modules::hotkeys bindings{};
+    bindings[0] = {5,modules::hotkey_mode::hold,false};
+    bindings[1] = {6,modules::hotkey_mode::toggle};
+    bindings[2] = {4,modules::hotkey_mode::set,true,false};
+    modules::hotkey_store store;
+    assert(store.write(bindings) && !store.write(bindings));
+    assert(store.read()[0].code == 5 && !store.read()[0].visible);
+    modules::hotkey_input input;
+    std::atomic_bool enabled{false};
+    auto sample = [&](int pressed,bool allowed=true) {
+        input.update(store.read(), allowed, [=](int code){ return code==pressed; },enabled);
+        return enabled.load();
+    };
+    assert(!sample(5,false) && !sample(5) && !sample(0));
+    assert(sample(5) && sample(5) && !sample(0));
+    assert(sample(6) && sample(6) && sample(0));
+    assert(sample(5) && sample(0) && !sample(4));
+    assert(sample(5) && !sample(5,false));
     context c;
     fake_module entry;
     modules::tick_module(entry, c);

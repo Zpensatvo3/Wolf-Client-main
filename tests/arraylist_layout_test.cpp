@@ -46,6 +46,27 @@ namespace
         return row;
     }
 
+    void test_layout_cache()
+    {
+        using namespace modules::arraylist_layout;
+        layout_cache cache;
+        auto g = metrics();
+        std::vector<row> rows{make_row("A", 30.f), make_row("B", 40.f)};
+        check(cache.update(rows, g) && cache.sorted.front().key == "B", "first frame sorts rows");
+        check(!cache.update(rows, g), "unchanged frames reuse geometry");
+        rows[0].keybind = "Ctrl";
+        rows[0].keybind_width = 36.f;
+        check(cache.update(rows, g) && cache.sorted.front().key == "A", "keybind reorders rows");
+        rows[1].visibility = .5f;
+        check(cache.update(rows, g) && near(cache.layout.height, 1.5f * g.line_height()), "fade updates height");
+        g.padding_y += 2.f;
+        check(cache.update(rows, g) && near(cache.layout.height, 1.5f * g.line_height()), "scale updates geometry");
+        rows[0].label = "C";
+        check(cache.update(rows, g) && cache.sorted.front().label == "C", "equal-width label changes");
+        rows.clear();
+        check(cache.update(rows, g) && !cache.layout.drawable, "empty list drops cached rows");
+    }
+
     void test_sorting()
     {
         std::vector<modules::arraylist_layout::row> rows;
@@ -207,6 +228,7 @@ namespace
 
 int main()
 {
+    test_layout_cache();
     test_sorting();
     test_row_width();
     test_build();

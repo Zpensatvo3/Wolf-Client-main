@@ -11,6 +11,8 @@ namespace
     {
         switch (kind)
         {
+        case services::inventory::hotbar_item_kind::firework_rocket:
+            return key == "item.minecraft.firework_rocket";
         case services::inventory::hotbar_item_kind::sword:
             return key.ends_with("_sword") || key.ends_with(".sword");
         case services::inventory::hotbar_item_kind::axe:
@@ -41,6 +43,7 @@ bool services::inventory::slot_matches(const maps::DefaultedList& items,
     bool class_match = false;
     switch (kind)
     {
+    case hotbar_item_kind::firework_rocket: break;
     case hotbar_item_kind::sword: class_match = item.is_sword(); break;
     case hotbar_item_kind::axe: class_match = item.is_instance_of<maps::AxeItem>(); break;
     case hotbar_item_kind::mace: class_match = item.is_instance_of<maps::MaceItem>(); break;

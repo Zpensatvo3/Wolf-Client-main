@@ -41,9 +41,6 @@ namespace vape_settings
         return aim;
     }
 
-    inline std::span<const setting> basic_schema() { return schema().first(5); }
-    inline std::span<const setting> advanced_schema() { return schema().subspan(5); }
-
     inline bool normalize(config& candidate)
     {
         return modules::settings::normalize(candidate, schema());

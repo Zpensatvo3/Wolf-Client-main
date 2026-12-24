@@ -5,13 +5,13 @@
 Anchor Macro'nun canlı denetleyicisi Java WorldBridge özelliği 6'dır. Varsayılan
 **Normal**, mevcut OneStep akışıdır; **Legit**, Argon'un tick/eşya kullanımı
 olaylarına dayalı akışını uygular. `execution_mode` bu iki seçimi kaydeder.
-Menüde Mode ve iki modun kullandığı aynı 13 kontrol bulunur: While Use, Stop on Kill, Click Simulation,
+Menüde Mode ve iki modun ortak kullandığı 13 kontrol bulunur: While Use, Stop on Kill, Click Simulation,
 Place Chance, Switch Delay/Chance, Glowstone Delay/Chance, Explode Delay/Chance,
-Explode Slot, Only Own ve Only Charge. Gecikmeler 0–20 **oyun tick'i**, şanslar
+Explode Slot, Only Own ve Only Charge. Normal mod ayrıca varsayılan açık Switch Back seçeneğini sunar. Gecikmeler 0–20 **oyun tick'i**, şanslar
 0–100%, patlatma slotu 1–9'dur. Fiziksel sağ tuş GLFW'den okunur.
 
 Normal mod yerleştirme → yerleşimi gözleme → glowstone → dolumu gözleme → patlatma
-→ kaybolmayı gözleme → eski slotu geri alma akışını korur. Mevcut bir anchor'dan
+→ kaybolmayı gözleme → Switch Back açıksa eski slotu geri alma akışını korur. Mevcut bir anchor'dan
 da başlanabilir. Sağ tuş basışı başına tek döngü çalışır; yeni deneme için tuşun
 bırakılması gerekir. Her aşamada şans bir kez örneklenir; başarısızlık aynı
 basışı tekrar tekrar denemez. Bir tick'te en fazla bir slot/oyun işlemi uygulanır.

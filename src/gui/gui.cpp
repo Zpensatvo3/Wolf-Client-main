@@ -7,6 +7,8 @@
 #include "control_draw.hpp"
 #include "hook_transaction.hpp"
 #include "ui_state.hpp"
+#include "watermark_draw.hpp"
+#include "../ui/hud_editor_layout.hpp"
 #include "ui_typography.hpp"
 #include "theme_palette.hpp"
 #include "surface_style.hpp"
@@ -90,14 +92,8 @@ namespace
 	{
 		switch (asset)
 		{
-		case gui::icon_asset::spotify: return IDR_ICON_SPOTIFY;
 		case gui::icon_asset::check: return IDR_ICON_CHECK;
 		case gui::icon_asset::cross: return IDR_ICON_CROSS;
-        case gui::icon_asset::wing_dragon: return IDR_WING_DRAGON;
-        case gui::icon_asset::wing_angel: return IDR_WING_ANGEL;
-        case gui::icon_asset::wing_butterfly: return IDR_WING_BUTTERFLY;
-        case gui::icon_asset::cape_phoenix: return IDR_CAPE_PHOENIX;
-        case gui::icon_asset::cape_astral: return IDR_CAPE_ASTRAL;
 		default: return 0;
 		}
 	}
@@ -301,7 +297,7 @@ void gui::render_menu_key_selector(float width)
 	const std::string key_label = gui::menu_key == VK_INSERT
 		? std::string("Insert")
 		: platform::keys::label(gui::menu_key);
-	const char* display = gui::menu_key_scanning ? "LISTENING" : key_label.c_str();
+	const char* display = gui::menu_key_scanning ? "..." : key_label.c_str();
 	const ImVec2 button_size(std::max(1.f, width), 28.f);
 	const ImVec2 button_min = ImGui::GetCursorScreenPos();
 	ImGui::PushID("click_gui_menu_key");
@@ -310,7 +306,7 @@ void gui::render_menu_key_selector(float width)
 	const bool held = ImGui::IsItemActive();
 	const bool pressed = ImGui::IsItemClicked();
 	ImDrawList* draw_list = ImGui::GetWindowDrawList();
-	const ImVec4 tint = gui::get_dynamic_color().Value;
+	const ImVec4 tint = gui::themes_page::ui_accent().Value;
 	draw_list->AddRectFilled(button_min, ImVec2(button_min.x + button_size.x, button_min.y + button_size.y),
 		gui::menu_key_scanning
 			? ImGui::GetColorU32(ImVec4(tint.x, tint.y, tint.z, 0.24f))
@@ -347,13 +343,12 @@ void gui::render_menu_key_selector(float width)
 		gui::menu_key_scanning = false;
 		gui::suppress_menu_key_until_release = true;
 		gui::ui_state::mark_preferences_dirty();
-		gui::ui_state::flush_preferences(true);
 	}
 }
 
 void gui::render_click_gui_options()
 {
-	gui::typography::scoped_font readable(gui::ui_font, 13.0f);
+	gui::typography::scoped_font readable(gui::ui_font, 15.f);
 	constexpr float inset = 10.f;
 	const float avail_w = std::max(120.f, ImGui::GetContentRegionAvail().x - inset * 2.f);
 
@@ -375,7 +370,6 @@ void gui::render_click_gui_options()
 		gui::menu_key_scanning = false;
 		gui::reset_last_pressed_key();
 		gui::ui_state::mark_preferences_dirty();
-		gui::ui_state::flush_preferences(true);
 	}
 	ImGui::EndDisabled();
 	ImGui::PopStyleColor(3);
@@ -388,9 +382,53 @@ void gui::render_click_gui_options()
 	gui::option_tooltip("Displays live overlay frame time (ms) and the top 5 slowest active modules in microseconds.");
 }
 
-void gui::render_theme_selection()
+void gui::hud_editor::draw_stat(int index, ImDrawList* draw, ImVec2 canvas, ImVec2 origin, ImVec2& position, ImVec2& size)
 {
-	gui::themes_page::render();
+    const auto& placement = ui_state::get_preferences().hud_layout[index];
+    // Both readouts use the same player sample, including in the HUD editor.
+    static double last = -1, px = 0, pz = 0, speed = 0;
+    static char location[96]{};
+    const double now = ImGui::GetTime();
+    if (now < last || now - last >= .12) {
+        const double dt = now - last;
+        const bool previous = location[0] != 0;
+        location[0] = 0;
+        speed = 0;
+        if (platform::jni_context::bind_current_thread()) {
+            jni::frame frame{64};
+            services::game::client_context context;
+            if (services::game::capture_client_context(context, true, false)) {
+                const auto pos = context.player.get_position();
+                if (previous && dt > 0 && dt < .35) speed = std::hypot(pos.x - px, pos.z - pz) / dt;
+                px = pos.x;
+                pz = pos.z;
+                const float yaw = context.player.yaw.get();
+                constexpr const char* directions[] = {"S","SW","W","NW","N","NE","E","SE"};
+                const int facing = int(std::floor(yaw / 45.f + .5f)) & 7;
+                std::snprintf(location, sizeof location, "%.0f %.0f %.0f XYZ    \xC2\xB7    %s Facing",
+                    std::floor(pos.x), std::floor(pos.y), std::floor(pos.z), directions[facing]);
+            }
+        }
+        last = now;
+    }
+    char stats[64];
+    const char* text = location;
+    if (index == ui_state::performance) {
+        std::snprintf(stats, sizeof stats, "%d FPS    \xC2\xB7    %.1f BPS", watermark_draw::sampled_fps(), speed);
+        text = stats;
+    } else if (!location[0]) {
+        if (!hud_editor_active) return;
+        text = "Coordinates";
+    }
+    const float scale = placement.scale;
+    const float radius = 17.f * scale;
+    size = {ui_bold_font->CalcTextSizeA(16 * scale, FLT_MAX, 0, text).x + 2 * radius, 2 * radius};
+    const auto bounded = hud_editor_layout::clamp({canvas.x - placement.x - size.x, placement.y * (canvas.y - size.y)},
+        {size.x, size.y}, {canvas.x, canvas.y});
+    position = {bounded.x, bounded.y};
+    const float x = origin.x + position.x, y = origin.y + position.y;
+    draw->AddRectFilled({x, y}, {x + size.x, y + size.y}, IM_COL32(10,10,12,202), radius);
+    draw->AddText(ui_bold_font, 16 * scale, {x + radius, y + 8 * scale}, IM_COL32_WHITE, text);
 }
 
 void gui::request_panic()
@@ -514,6 +552,18 @@ static LRESULT CALLBACK detour_WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARA
 	const auto mouse_tag = static_cast<std::uintptr_t>(GetMessageExtraInfo());
 	const bool key_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
 	const bool key_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+    if (gui::draw && gui::capturing_hotkey && !services::input::is_synthetic_tag(mouse_tag))
+    {
+        // Consume the assignment click before ImGui can close the popup or activate another row.
+        int button = 0;
+        if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) button = VK_LBUTTON;
+        if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK) button = VK_RBUTTON;
+        if (msg == WM_MBUTTONDOWN || msg == WM_MBUTTONDBLCLK) button = VK_MBUTTON;
+        if (msg == WM_XBUTTONDOWN || msg == WM_XBUTTONDBLCLK)
+            button = GET_XBUTTON_WPARAM(wParam) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2;
+        if (button) { last_pressed_key = button; return TRUE; }
+        if (key_up && wParam == VK_SNAPSHOT) last_pressed_key = VK_SNAPSHOT;
+    }
 	if (gui::draw && (key_down || key_up) && services::game::menu_input::system_shortcut(
 		static_cast<unsigned>(wParam), msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP || (lParam & (1LL << 29))))
 		return CallWindowProcA(original_WndProc, hWnd, msg, wParam, lParam);
@@ -590,7 +640,7 @@ static LRESULT CALLBACK detour_WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARA
 
 static bool uninit(HDC device)
 {
-    // Module callbacks may own the game's context (Sky); run them before
+    // Module callbacks may own the game's context; run them before
     // switching to the UI context. Failed context acquisition keeps ownership
     // intact so a later compatible swap can complete cleanup safely.
     const HGLRC return_context=wglGetCurrentContext();
@@ -716,7 +766,7 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 
 		imGuiContext = ImGui::CreateContext();
 		ImGuiIO& io = ImGui::GetIO();
-		// Do NOT set NavEnableKeyboard – it intercepts every key including INSERT
+		// Do NOT set NavEnableKeyboard ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ it intercepts every key including INSERT
 		io.IniFilename = nullptr;
 		io.LogFilename = nullptr;
 
@@ -726,50 +776,26 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 		static constexpr ImWchar user_text_ranges[]{0x0100, 0x017f, 0};
 		text_range_builder.AddRanges(user_text_ranges);
 		text_range_builder.BuildRanges(&text_glyph_ranges);
-		ImFontConfig ui_font_config{};
-		ui_font_config.OversampleH = 2;
-		ui_font_config.OversampleV = 1;
-		ui_font_config.PixelSnapH = true;
-		ui_font_config.RasterizerMultiply = 1.0f;
+		auto ui_font_config = gui::typography::font_config();
 		ui_font_config.FontDataOwnedByAtlas = false;
-		if (read_resource_bytes(IDR_FONT_MONTSERRAT_SEMIBOLD, ui_font_data))
-			gui::ui_font = io.Fonts->AddFontFromMemoryTTF(
-				ui_font_data.data(), static_cast<int>(ui_font_data.size()), 19.5f,
-				&ui_font_config, text_glyph_ranges.Data);
-		if (!gui::ui_font) {
-			gui::ui_font = io.Fonts->AddFontDefault();
-		}
-		ImFontConfig bold_font_config = ui_font_config;
-		bold_font_config.RasterizerMultiply = 1.0f;
-		if (read_resource_bytes(IDR_FONT_MONTSERRAT_BOLD, ui_bold_font_data))
-			gui::ui_bold_font = io.Fonts->AddFontFromMemoryTTF(
-				ui_bold_font_data.data(), static_cast<int>(ui_bold_font_data.size()), 22.5f,
-				&bold_font_config, text_glyph_ranges.Data);
+		auto load_text_face = [&](int resource, std::vector<unsigned char>& bytes, float size) -> ImFont* {
+			if (!read_resource_bytes(resource, bytes)) return nullptr;
+			return io.Fonts->AddFontFromMemoryTTF(bytes.data(), static_cast<int>(bytes.size()),
+				size, &ui_font_config, text_glyph_ranges.Data);
+		};
+		gui::ui_font = load_text_face(IDR_FONT_ROBOTO_SEMIBOLD, ui_font_data, 15.f);
+		if (!gui::ui_font) gui::ui_font = io.Fonts->AddFontDefault();
+		gui::ui_bold_font = load_text_face(IDR_FONT_ROBOTO_BOLD, ui_bold_font_data, 15.f);
 		if (!gui::ui_bold_font)
 			gui::ui_bold_font = gui::ui_font;
 		io.FontDefault = gui::ui_font;
 
-		// High-resolution font for crisp, non-pixelated watermark rendering
-		ImFontConfig wm_font_config = ui_font_config;
-		wm_font_config.OversampleH = 1;
-		wm_font_config.OversampleV = 1;
-		wm_font_config.PixelSnapH = true;
-		wm_font_config.RasterizerMultiply = 1.0f;
-		if (!ui_bold_font_data.empty())
-			gui::watermark_font = io.Fonts->AddFontFromMemoryTTF(
-				ui_bold_font_data.data(), static_cast<int>(ui_bold_font_data.size()), 40.0f,
-				&wm_font_config, text_glyph_ranges.Data);
-		if (!gui::watermark_font)
-			gui::watermark_font = gui::ui_bold_font;
-
-		ImFontConfig icon_font_config{};
-		icon_font_config.OversampleH = 2;
-		icon_font_config.OversampleV = 1;
-		icon_font_config.PixelSnapH = false;
-		icon_font_config.RasterizerMultiply = 1.0f;
+		auto icon_font_config = gui::typography::font_config(true);
 		icon_font_config.FontDataOwnedByAtlas = false;
 		ImFontGlyphRangesBuilder icon_range_builder;
+		for (auto glyph : {0xF03A,0xF055,0xF0E2,0xF55A,0xF0B0,0xF0DC,0xF0FE,0xF0C1,0xF0C2,0xF8CC,0xF03E}) icon_range_builder.AddChar(ImWchar(glyph));
 		icon_range_builder.AddChar(0xF05B);
+		icon_range_builder.AddChar(0xF0E7); // Vape
 		icon_range_builder.AddChar(0xF121);
 		icon_range_builder.AddChar(0xE163);
 		icon_range_builder.AddChar(0xF06E);
@@ -778,7 +804,10 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 		icon_range_builder.AddChar(0xF1DE);
 		icon_range_builder.AddChar(0xF019);
 		icon_range_builder.AddChar(0xF0C7);
-		icon_range_builder.AddChar(0xF1F8);
+		icon_range_builder.AddChar(0xF084); // Recovery key
+		icon_range_builder.AddChar(0xF2F5); // Sign out
+		icon_range_builder.AddChar(0xF304); // Edit config
+		icon_range_builder.AddChar(0xF127); // Stop sharing
 		icon_range_builder.AddChar(0xF00D);
 		icon_range_builder.AddChar(0xF021);
 		icon_range_builder.AddChar(0xF234);
@@ -798,13 +827,19 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 				icon_font_data.data(), static_cast<int>(icon_font_data.size()), 20.0f,
 				&icon_font_config, icon_glyph_ranges.Data);
 
-		ImFontConfig arraylist_font_config = ui_font_config;
 		gui::arraylist_font = ui_font_data.empty() ? nullptr : io.Fonts->AddFontFromMemoryTTF(
-			ui_font_data.data(), static_cast<int>(ui_font_data.size()), 16.5f,
-			&arraylist_font_config, text_glyph_ranges.Data);
+			ui_font_data.data(), static_cast<int>(ui_font_data.size()), 20.f,
+			&ui_font_config, text_glyph_ranges.Data);
 		if (!gui::arraylist_font) {
 			gui::arraylist_font = gui::ui_font;
 		}
+
+        if (!gui::typography::build_font_atlas(*io.Fonts, gui::icon_font)) {
+            loader_ui::fail("OneStep font atlas initialization failed");
+            gui::should_unload = true;
+            wglMakeCurrent(device, last_context);
+            return original_wglSwapBuffers(device);
+        }
 
 		// Timewarp-inspired dark card theme.
 		{
@@ -832,7 +867,7 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 
 			// Deep charcoal palette from the reference layout.
 			colors[ImGuiCol_Text]                   = ImVec4(0.92f, 0.92f, 0.95f, 1.00f);
-			colors[ImGuiCol_TextDisabled]           = ImVec4(0.43f, 0.43f, 0.47f, 1.00f);
+			colors[ImGuiCol_TextDisabled]           = ImVec4(0.62f, 0.63f, 0.69f, 1.00f);
 			colors[ImGuiCol_WindowBg]               = ImVec4(0.015f, 0.015f, 0.021f, 0.74f);
 			colors[ImGuiCol_ChildBg]                = ImVec4(0.024f, 0.024f, 0.032f, 0.60f);
 			colors[ImGuiCol_PopupBg]                = ImVec4(0.020f, 0.018f, 0.027f, 0.92f);
@@ -922,7 +957,7 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 			if (!current_menu_key)
 				gui::suppress_menu_key_until_release = false;
 		}
-		else if (shortcut_pressed && !typing_in_menu && !gui::menu_key_scanning &&
+		else if (shortcut_pressed && !typing_in_menu && !gui::menu_key_scanning && !gui::capturing_hotkey &&
 			!std::any_of(modules::get_modules().begin(), modules::get_modules().end(),
 				[](const modules::module* entry) { return entry->is_keybind_capture_active(); }) &&
 			!gui::should_unload && !gui::loader_visible)
@@ -930,17 +965,19 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 			gui::draw = !gui::draw;
 		}
 	}
-	if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) == 0)
+	if (gui::suppress_escape_until_release.load(std::memory_order_acquire) && (GetAsyncKeyState(VK_ESCAPE) & 0x8000) == 0)
 		gui::suppress_escape_until_release.store(false, std::memory_order_release);
 
 	sync_panel_input();
+	// Keep the font atlas on the backend's GL_LINEAR filter. Mipmaps blur small text.
 	ImGui_ImplOpenGL3_NewFrame();
 	ImGui_ImplWin32_NewFrame();
 	static services::game::menu_input::focused_pointer panel_pointer;
 	if (focus_interrupted) panel_pointer.accepts(false, false);
-	const bool pointer_focused = services::game::menu_input::accepts_panel_pointer(gui::draw, window && GetForegroundWindow() == window);
-	const bool left_down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-	const bool right_down = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+	const bool panel_open = gui::draw;
+	const bool pointer_focused = services::game::menu_input::accepts_panel_pointer(panel_open, panel_open && window && GetForegroundWindow() == window);
+	const bool left_down = pointer_focused && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+	const bool right_down = pointer_focused && (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
 	const bool accept_buttons = panel_pointer.accepts(pointer_focused, left_down || right_down);
 	if (pointer_focused)
 	{
@@ -959,7 +996,7 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 	// Update dynamic accent colors in style only when the accent color changes
 	{
 		static ImU32 last_style_accent = 0;
-		ImColor accent = gui::get_dynamic_color();
+		ImColor accent = gui::themes_page::ui_accent();
 		const ImU32 accent_u32 = static_cast<ImU32>(accent);
 		if (accent_u32 != last_style_accent)
 		{
@@ -1014,7 +1051,7 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 				const float card_h = 84.f;
 				const ImVec2 pmin(std::floor((display.x - card_w) * 0.5f), std::floor((display.y - card_h) * 0.5f));
 				const ImVec2 pmax(pmin.x + card_w, pmin.y + card_h);
-				const ImU32 acc = gui::get_dynamic_color();
+				const ImU32 acc = gui::themes_page::ui_accent();
 				const ImVec4 acc_v = ImGui::ColorConvertU32ToFloat4(acc);
 				const ImU32 acc_hi = ImGui::ColorConvertFloat4ToU32(ImVec4(
 					acc_v.x + (1.0f - acc_v.x) * 0.24f,
@@ -1024,8 +1061,6 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 				dl->AddRectFilled(ImVec2(pmin.x - 2.f, pmin.y + 4.f), ImVec2(pmax.x + 2.f, pmax.y + 8.f), IM_COL32(0, 0, 0, 108), 12.f);
 				dl->AddRectFilled(pmin, pmax, IM_COL32(8, 8, 11, 246), 10.f);
 				dl->AddRect(pmin, pmax, IM_COL32(255, 255, 255, 24), 10.f, 0, 1.0f);
-				dl->AddLine(ImVec2(pmin.x + 18.f, pmin.y + 1.f), ImVec2(pmin.x + 104.f, pmin.y + 1.f),
-					ImGui::ColorConvertFloat4ToU32(ImVec4(acc_v.x, acc_v.y, acc_v.z, 0.58f)), 1.5f);
 
 				gui::brand_mark::draw_badge(dl, ImVec2(pmin.x + 32.f, pmin.y + 38.f), 17.f, acc, acc_hi);
 
@@ -1033,15 +1068,9 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 				ImFont* regular = gui::ui_font ? gui::ui_font : bold;
 				const ImVec4 clip(pmin.x + 58.f, pmin.y + 12.f, pmax.x - 14.f, pmax.y - 16.f);
 				dl->AddText(bold, 15.f, ImVec2(pmin.x + 60.f, pmin.y + 18.f), IM_COL32(244, 244, 248, 255), "ONESTEP", nullptr, 0.f, &clip);
-				dl->AddText(regular, 12.f, ImVec2(pmin.x + 60.f, pmin.y + 38.f), IM_COL32(150, 152, 168, 255),
+				dl->AddText(regular, 14.f, ImVec2(pmin.x + 60.f, pmin.y + 38.f), IM_COL32(181, 183, 198, 255),
 					loader_state.detail.empty() ? "Initializing..." : loader_state.detail.c_str(), nullptr, 0.f, &clip);
 
-				const float rail_l = pmin.x + 16.f;
-				const float rail_r = pmax.x - 16.f;
-				const float rail_y = pmax.y - 12.f;
-				const float progress = std::clamp(static_cast<float>(loader_state.stage + 1) / 5.f, 0.15f, 1.f);
-				dl->AddRectFilled(ImVec2(rail_l, rail_y), ImVec2(rail_r, rail_y + 2.5f), IM_COL32(255, 255, 255, 18), 1.25f);
-				dl->AddRectFilled(ImVec2(rail_l, rail_y), ImVec2(rail_l + (rail_r - rail_l) * progress, rail_y + 2.5f), acc_hi, 1.25f);
 			}
 		}
 	}
@@ -1067,6 +1096,16 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 	}
 	if (!gui::loader_visible)
 	{
+        if (!gui::draw && !gui::hud_editor_active) {
+            const auto& viewport = *ImGui::GetMainViewport();
+            const auto& layout = gui::ui_state::get_preferences().hud_layout;
+            for (int index : {gui::ui_state::performance, gui::ui_state::coordinates}) {
+                if (!layout[index].visible) continue;
+                ImVec2 position, size;
+                gui::hud_editor::draw_stat(index, ImGui::GetBackgroundDrawList(), viewport.Size,
+                    viewport.Pos, position, size);
+            }
+        }
 		double frame_overlay_us = 0.0;
 		for (modules::module* module : modules::get_modules())
 		{
@@ -1112,29 +1151,29 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 				std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
 				if (ranked.size() > 5) ranked.resize(5);
 
-				const float card_w = 216.f;
-				const float row_h = 17.f;
+				const float card_w = 236.f;
+				const float row_h = 20.f;
 				const float card_h = 34.f + static_cast<float>(std::max<std::size_t>(1, ranked.size())) * row_h + 10.f;
 				const ImVec2 pmin(12.f, std::floor(display.y - card_h - 12.f));
 				const ImVec2 pmax(pmin.x + card_w, pmin.y + card_h);
-				const ImVec4 accent = gui::get_dynamic_color().Value;
-				gui::surface_style::hud::draw_glass_panel(dl, pmin, pmax, 8.f, 0.90f, accent, 1.0f, true, false);
+				const ImVec4 accent = gui::themes_page::ui_accent().Value;
+				gui::surface_style::hud::draw_glass_panel(dl, pmin, pmax, 8.f, 0.90f, accent);
 
 				ImFont* bold = gui::ui_bold_font ? gui::ui_bold_font : ImGui::GetFont();
 				ImFont* regular = gui::ui_font ? gui::ui_font : bold;
 				char hdr[64]{};
 				std::snprintf(hdr, sizeof(hdr), "Profiler   %.2f ms", s_profiler_total_ema_ms);
-				dl->AddText(bold, 12.5f, ImVec2(pmin.x + 10.f, pmin.y + 9.f), gui::surface_style::hud::text_primary, hdr);
+				dl->AddText(bold, 14.f, ImVec2(pmin.x + 10.f, pmin.y + 9.f), gui::surface_style::hud::text_primary, hdr);
 				char fps[24]{};
 				std::snprintf(fps, sizeof(fps), "%.0f FPS", std::clamp(ImGui::GetIO().Framerate, 0.f, 9999.f));
-				const ImVec2 fsz = regular->CalcTextSizeA(11.5f, FLT_MAX, 0.f, fps);
-				dl->AddText(regular, 11.5f, ImVec2(pmax.x - 10.f - fsz.x, pmin.y + 10.f), gui::surface_style::hud::text_secondary, fps);
+				const ImVec2 fsz = regular->CalcTextSizeA(13.f, FLT_MAX, 0.f, fps);
+				dl->AddText(regular, 13.f, ImVec2(pmax.x - 10.f - fsz.x, pmin.y + 10.f), gui::surface_style::hud::text_secondary, fps);
 				dl->AddLine(ImVec2(pmin.x + 10.f, pmin.y + 28.f), ImVec2(pmax.x - 10.f, pmin.y + 28.f), IM_COL32(255, 255, 255, 18), 1.f);
 
 				float ry = pmin.y + 33.f;
 				if (ranked.empty())
 				{
-					dl->AddText(regular, 11.5f, ImVec2(pmin.x + 10.f, ry), gui::surface_style::hud::text_muted, "No active modules");
+					dl->AddText(regular, 13.f, ImVec2(pmin.x + 10.f, ry), gui::surface_style::hud::text_muted, "No active modules");
 				}
 				else
 				{
@@ -1145,11 +1184,12 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 						dl->AddRectFilled(ImVec2(pmin.x + 10.f, ry + 1.f),
 							ImVec2(pmin.x + 10.f + (card_w - 20.f) * frac, ry + row_h - 3.f),
 							ImGui::ColorConvertFloat4ToU32(ImVec4(accent.x, accent.y, accent.z, 0.16f)), 3.f);
-						dl->AddText(regular, 11.5f, ImVec2(pmin.x + 14.f, ry + 1.f), gui::surface_style::hud::text_primary, name);
 						char us_buf[24]{};
 						std::snprintf(us_buf, sizeof(us_buf), "%.0f us", us);
-						const ImVec2 usz = bold->CalcTextSizeA(11.f, FLT_MAX, 0.f, us_buf);
-						dl->AddText(bold, 11.f, ImVec2(pmax.x - 12.f - usz.x, ry + 1.5f),
+						const ImVec2 usz = bold->CalcTextSizeA(13.f, FLT_MAX, 0.f, us_buf);
+						const ImVec4 name_clip(pmin.x, ry, pmax.x - 22.f - usz.x, ry + row_h);
+						dl->AddText(regular, 13.f, ImVec2(pmin.x + 14.f, ry + 1.f), gui::surface_style::hud::text_primary, name, nullptr, 0.f, &name_clip);
+						dl->AddText(bold, 13.f, ImVec2(pmax.x - 12.f - usz.x, ry + 1.5f),
 							us > 400.0 ? IM_COL32(255, 152, 92, 255) : gui::surface_style::hud::text_secondary, us_buf);
 						ry += row_h;
 					}
@@ -1185,10 +1225,10 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 		callbacks.friends = []() { friends::render_manager(true); };
 		callbacks.configs = []() { gui::config_page::render(true); };
         ImTextureID blurred_scene = nullptr;
-        if (!gui::hud_layout_editor_active) {
+        if (!gui::hud_layout_editor_active && gui::ui_state::get_preferences().backdrop_blur) {
             const auto& io = ImGui::GetIO();
             const GLuint texture = backdrop_blur.capture(static_cast<int>(io.DisplaySize.x * io.DisplayFramebufferScale.x),
-                static_cast<int>(io.DisplaySize.y * io.DisplayFramebufferScale.y), ImGui::GetTime());
+                static_cast<int>(io.DisplaySize.y * io.DisplayFramebufferScale.y));
             blurred_scene = reinterpret_cast<ImTextureID>(static_cast<std::uintptr_t>(texture));
         }
         gui::grim::render(reference_viewport, callbacks, blurred_scene);
@@ -1200,10 +1240,10 @@ static BOOL WINAPI detour_wglSwapBuffers(HDC device)
 	// that same frame and neutralize any input written by earlier callbacks.
 	if (gui::draw != panel_was_open)
 		sync_panel_input();
-	gui::ui_state::flush_preferences(false, ImGui::IsAnyItemActive());
 	ImGui::EndFrame();
 	ImGui::Render();
-	ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+	if (auto* data = ImGui::GetDrawData(); data && data->CmdListsCount > 0)
+		ImGui_ImplOpenGL3_RenderDrawData(data);
 
 	if (last_context)
 	{
@@ -1269,7 +1309,6 @@ ImTextureID gui::get_icon_texture(icon_asset asset)
 
 void gui::shutdown()
 {
-	gui::ui_state::flush_preferences(true);
 	request_shutdown.store(true, std::memory_order_release);
     auto next_report=std::chrono::steady_clock::now()+std::chrono::seconds(5);
     if (window) RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE);
@@ -1306,9 +1345,13 @@ HWND gui::get_window()
 
 ImColor gui::get_dynamic_color(int offset)
 {
-	static gui::theme::transition animation;
+	if(themes_page::colors[themes_page::accent]!=themes_page::defaults[themes_page::accent])
+        return ImColor(themes_page::colors[themes_page::accent]);
+    static gui::theme::transition animation;
 	const double time = ImGui::GetCurrentContext() ? ImGui::GetTime()
 		: static_cast<double>(GetTickCount64()) / 1000.0;
-	const auto color = animation.evaluate(active_theme, time, offset, gui::ui_state::get_preferences().reduce_motion);
+	const auto& prefs = gui::ui_state::get_preferences();
+	const auto color = animation.evaluate(active_theme, time, offset, prefs.reduce_motion,
+		static_cast<double>(prefs.accent_speed));
 	return ImColor(color.r, color.g, color.b, 1.0f);
 }

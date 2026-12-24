@@ -1,3 +1,4 @@
+#include <imgui/imgui.h>
 #include "shield_breaker.hpp"
 #include "../../services/game/world_bridge.hpp"
 #include "../../ui/settings_renderer.hpp"
@@ -14,4 +15,5 @@ bool modules::shield_breaker::gate_left_click() {
 void modules::shield_breaker::render_options() {
     if (gui::settings::render(settings_,module_settings::shield_breaker::schema()))
         generation_.fetch_add(1,std::memory_order_acq_rel);
+    ImGui::TextDisabled("%s", "Swaps to an axe for manual and TriggerBot hits against shields.");
 }

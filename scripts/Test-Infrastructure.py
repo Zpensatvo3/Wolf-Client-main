@@ -268,19 +268,19 @@ def validate_strafe():
     errors = []
     source = (ROOT / "src/modules/misc/strafe.cpp").read_text(encoding="utf-8")
     header = (ROOT / "src/modules/misc/strafe.hpp").read_text(encoding="utf-8")
+    engine = (ROOT / "src/modules/misc/strafe_engine.hpp").read_text(encoding="utf-8")
+    bridge = (ROOT / "src/bridge/WorldBridge.java").read_text(encoding="utf-8")
     if "void run(::cache&) override {}" not in header or "render_when_disabled() const override { return true; }" not in header:
-        errors.append("Strafe must write on client frames and reset state while disabled")
-    for guard in ("capture_client_context(context, true, false)", "context.screen", "GetForegroundWindow()",
-                  "gui::draw", "gui::should_unload", "state.session.observe({context.world, context.player})",
-                  "options.forwardKey.get()", "options.backKey.get()", "options.leftKey.get()", "options.rightKey.get()",
-                  "options.sneakKey.get()", "player.yaw.get()", "input.movementForward.get()", "input.movementSideways.get()",
-                  "player.hurtTime.get()", "player.isOnGround.call()", "player.isTouchingWater.call()",
-                  "player.isInLava.call()", "player.isClimbing.call()", "player.isFallFlying.call()",
-                  "player.hasVehicle.call()", "abilities.flying.get()", "player.isSwimming.call()", "player.isUsingItem.call()", "player.age.get()"):
+        errors.append("Strafe must run input weaves on client ticks and cancel safely while disabled")
+    if "setVelocity" in source or "setVelocity" in engine:
+        errors.append("Strafe must remain input-only and never call setVelocity")
+    for guard in ("GetForegroundWindow()", "gui::draw", "gui::should_unload",
+                  "world_bridge::tick_strafe", "world_bridge::cancel_strafe"):
         if guard not in source:
-            errors.append(f"Missing Strafe live input/session/environment guard: {guard}")
-    if source.count("setVelocity.call") != 1 or "setVelocity.call(next->x, next->y, next->z)" not in source:
-        errors.append("Strafe must apply only the native strafe engine's velocity result")
+            errors.append(f"Missing Strafe lifecycle/bridge guard: {guard}")
+    for token in ("onStrafeTick(a[0])", "strafeService", "releaseStrafe", "jumpWindow(c)", "jumpPhysical("):
+        if token not in bridge:
+            errors.append(f"Missing Strafe WorldBridge START_CLIENT_TICK/KeyBinding helper: {token}")
     return errors
 
 
@@ -295,19 +295,6 @@ def validate_macro():
                   "sendChatCommand", "sendChatMessage", "macro_logic::decode_entries"):
         if guard not in source:
             errors.append(f"Missing Macro live session/dispatch guard: {guard}")
-    return errors
-
-
-def validate_inventory_profile():
-    errors = []
-    source = (ROOT / "src/modules/misc/inventory_profile.cpp").read_text(encoding="utf-8")
-    header = (ROOT / "src/modules/misc/inventory_profile.hpp").read_text(encoding="utf-8")
-    if "void run(::cache&) override {}" not in header or "render_when_disabled() const override { return true; }" not in header:
-        errors.append("Inventory Profile must run on client frames and reset state while disabled")
-    for guard in ("capture_client_context(context, true, true)", "CreativeInventoryScreen", "getCursorStack.call()",
-                  "clickSlot.call(", "state.session.observe({context.world, context.player})"):
-        if guard not in source:
-            errors.append(f"Missing Inventory Profile guard: {guard}")
     return errors
 
 
@@ -400,7 +387,7 @@ def validate_project_entries(project, filters):
 def validate():
     errors = (validate_repository(ROOT) + validate_sdk() + validate_settings() + validate_overlay_sessions() + validate_esp_ranges()
               + validate_inv_walk() + validate_anti_bot() + validate_notifications() + validate_pot_refill()
-              + validate_fast_stop() + validate_strafe() + validate_macro() + validate_inventory_profile() + validate_freecam() + validate_hotbar_optimizer() + validate_crystal_aura() + validate_anchor_macro())
+              + validate_fast_stop() + validate_strafe() + validate_macro() + validate_freecam() + validate_hotbar_optimizer() + validate_crystal_aura() + validate_anchor_macro())
     project = project_items(ROOT / "OneStep.vcxproj")
     filters = project_items(ROOT / "OneStep.vcxproj.filters")
     errors.extend(validate_project_entries(project, filters))

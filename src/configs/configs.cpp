@@ -101,7 +101,7 @@ namespace
         replace_library(std::move(entries));
     }
 
-    void save_profile(int id, const std::string& name, const std::string& description,
+    int save_profile(int id, const std::string& name, const std::string& description,
         const std::string& author_name, const std::string& payload, int module_count)
     {
         const auto parsed = json::parse(payload);
@@ -159,6 +159,7 @@ namespace
 
 
         commit_library(std::move(stored));
+        return id;
     }
 }
 
@@ -222,10 +223,14 @@ void configs::import_shared(const std::string& name, const std::string& descript
 }
 
 void configs::publish(int id, const std::string& name, const std::string& description,
-    const std::string& author_name, const std::string& payload, int module_count)
+    const std::string& author_name, const std::string& payload, int module_count, visibility access)
 {
-    operation([=] {
-        save_profile(id,name,description,author_name,payload,module_count);
+    operation([=]() -> std::string {
+        const int saved = save_profile(id,name,description,author_name,payload,module_count);
+        if (access != visibility::private_only) {
+            try { return cloud::share_saved(saved, access == visibility::listed); }
+            catch (...) { return "Saved. Sharing could not be confirmed. Check the config before retrying."; }
+        }
         return "Cloud profile saved.";
     });
 }

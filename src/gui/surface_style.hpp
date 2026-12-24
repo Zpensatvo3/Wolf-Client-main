@@ -25,7 +25,7 @@ namespace gui::surface_style
 
         inline void draw_glass_panel(ImDrawList* draw, const ImVec2& min_p, const ImVec2& max_p,
             float rounding, float opacity, const ImVec4& accent, float scale = 1.0f,
-            bool top_accent_bar = true, bool soft_glow = false)
+            bool soft_glow = false)
         {
             if (!draw) return;
             const float alpha = std::clamp(opacity, 0.20f, 1.0f);
@@ -68,27 +68,6 @@ namespace gui::surface_style
             draw->AddRect(min_p, max_p,
                 ImGui::ColorConvertFloat4ToU32(ImVec4(accent.x, accent.y, accent.z, 0.24f * alpha)), rounding, 0, 1.0f);
 
-            // Top specular hairline or subtle theme accent strip
-            const float inset = (std::min)(rounding, (max_p.x - min_p.x) * 0.25f);
-            if (top_accent_bar && max_p.x - min_p.x > inset * 2.0f + 4.0f)
-            {
-                const ImU32 left_col = ImGui::ColorConvertFloat4ToU32(ImVec4(accent.x, accent.y, accent.z, 0.85f * alpha));
-                const ImU32 right_col = ImGui::ColorConvertFloat4ToU32(ImVec4(
-                    std::min(1.0f, accent.x + 0.16f),
-                    std::min(1.0f, accent.y + 0.16f),
-                    std::min(1.0f, accent.z + 0.16f), 0.70f * alpha));
-                draw->AddRectFilledMultiColor(
-                    ImVec2(min_p.x + inset, min_p.y),
-                    ImVec2(max_p.x - inset, min_p.y + (std::max)(1.5f, 2.0f * scale)),
-                    left_col, right_col, right_col, left_col);
-            }
-            else if (max_p.x - min_p.x > inset * 2.0f + 4.0f)
-            {
-                draw->AddLine(
-                    ImVec2(min_p.x + inset, min_p.y + 1.0f),
-                    ImVec2(max_p.x - inset, min_p.y + 1.0f),
-                    IM_COL32(255, 255, 255, static_cast<int>(26.0f * alpha)), 1.0f);
-            }
         }
     }
 }

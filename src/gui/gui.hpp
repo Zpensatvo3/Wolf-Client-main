@@ -8,9 +8,7 @@ namespace gui
 {
 	enum class icon_asset
 	{
-		spotify,
         check, cross,
-        wing_dragon, wing_angel, wing_butterfly, cape_phoenix, cape_astral,
         count
 	};
 
@@ -19,6 +17,7 @@ namespace gui
 	inline std::atomic_bool loader_visible{true};
 	// Configurable Click GUI menu toggle shortcut (defaults to Insert).
 	inline std::atomic_int menu_key{VK_INSERT};
+	inline std::atomic_bool capturing_hotkey{false};
 	inline bool menu_key_scanning = false;
 	inline bool suppress_menu_key_until_release = false;
 	inline std::atomic_bool suppress_escape_until_release{false};
@@ -29,7 +28,6 @@ namespace gui
 	inline ImFont* icon_font = nullptr;
 	inline ImFont* ui_font = nullptr;
 	inline ImFont* ui_bold_font = nullptr;
-	inline ImFont* watermark_font = nullptr;
 
 	bool init();
 	void shutdown();
@@ -42,6 +40,5 @@ namespace gui
 	ImTextureID get_icon_texture(icon_asset asset);
 	void render_menu_key_selector(float width);
 	void render_click_gui_options();
-	void render_theme_selection();
 	void request_panic();
 }

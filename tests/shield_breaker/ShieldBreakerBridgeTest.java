@@ -11,30 +11,51 @@ public final class ShieldBreakerBridgeTest {
     static Method m(Class<?> type,String name,Class<?>... args) throws Exception {Method m=type.getDeclaredMethod(name,args);m.setAccessible(true);return m;}
     static Field member(Class<?> type,String name) throws Exception {Field f=type.getDeclaredField(name);f.setAccessible(true);return f;}
     static void check(boolean value,String why) {++checks;if(!value)throw new AssertionError(why);}
+    static final Object ROCKET = class_1802.field_8639;
+    static String[] bindings;
     static class Bridge extends WorldBridge {
-        boolean allowed=true,filter=true,owned,revokeAtAction,changeAtAction;
-        int switches,hits;boolean back=true,stun,simulation,hold;
+        int preHitSlot, original=-1, selected=-1;
+        boolean returnPending;
+        void restore() {
+            class_310 c=class_310.field_1700;
+            if (selected>=0 && c.field_1724.inv.slot==selected) {
+                c.field_1724.inv.slot=original;
+                try { c.field_1761.sync(); } catch (IllegalStateException ignored) {}
+            }
+            selected=original=-1;returnPending=false;
+        }
+        boolean allowed=true,filter=true,owned;
+        int returnDelay=50;boolean back=true;
         long generation=1,manual;
-        Bridge() throws Exception {super(ShieldBreakerBridgeTest.class.getClassLoader(),12111);inject(this);}
+        Bridge() throws Exception {super(ShieldBreakerBridgeTest.class.getClassLoader(),12111,bindings);inject(this);}
         @Override protected long shieldService(int op,Object p,Object w,Object e,long generation) {
             if(!allowed || generation!=this.generation)return op==3?-1:0;
             if(op==0)return e==null || filter?1:0;
             if(op==3)return manual;
-            if(op==1){
-                if(owned)return 0;
-                if(revokeAtAction)allowed=false;
-                if(changeAtAction)class_310.field_1700.fresh=new class_1657();
-                try{return executeShieldAction()?1:0;}catch(Exception x){throw new IllegalStateException(x);}
-            }
             return 0;
         }
         @Override protected long triggerService(int op,Object p,Object w,Object e,int value,long epoch) {
-            if(op==4)return 1;
-            if(op==5){owned=false;return 1;}
+            if(op==4){returnPending=selected>=0;return 1;}
+            if(op==5){owned=false;if(selected>=0 && !returnPending)restore();return 1;}
+            if(op==7)return selected==value && preHitSlot>0 ? 1:0;
+            if(op==12){
+                Inventory inv=((class_1657)p).inv;
+                if(inv.stack(inv.slot).item!=ROCKET || value!=preHitSlot)return -1;
+                int pick=value-1;
+                if(!(inv.stack(pick).item instanceof Sword)){
+                    for(pick=0;pick<9 && !(inv.stack(pick).item instanceof Sword);pick++){}
+                    if(pick==9)return -1;
+                }
+                original=inv.slot;selected=inv.slot=pick;
+                try {class_310.field_1700.field_1761.sync();}
+                catch(IllegalStateException failure){restore();throw failure;}
+                return pick;
+            }
             if(!allowed)return op==8?-1:0;
             if(op==0)return filter?1:0;
             if(op==1){owned=true;return 1;}
             if(op==8)return manual;
+            if(op==11)return preHitSlot;
             return -1;
         }
     }
@@ -51,6 +72,7 @@ public final class ShieldBreakerBridgeTest {
         set(b,"triggerUsing",m(class_1309.class,"using"));set(b,"triggerInventory",m(class_1657.class,"inventory"));
         set(b,"triggerStack",m(Inventory.class,"stack",int.class));set(b,"triggerEmpty",m(Stack.class,"empty"));set(b,"triggerItem",m(Stack.class,"item"));
         set(b,"triggerCooldown",m(class_1309.class,"cooldown",float.class));set(b,"triggerGround",m(class_1297.class,"ground"));
+        set(b,"triggerCooldowns",m(class_1657.class,"cooldowns"));set(b,"triggerIsCooling",m(Cooldowns.class,"cooling",Stack.class));
         for(String name:new String[]{"triggerWater","triggerSwimming","triggerFlying","triggerClimbing","triggerRiding","triggerSprinting"})set(b,name,m(class_1297.class,"no"));
         set(b,"triggerBlind",m(class_1309.class,"blind",Object.class));set(b,"triggerBlindness",new Object());
         set(b,"triggerBlocking",m(class_1309.class,"blocking"));set(b,"triggerId",m(class_1297.class,"id"));
@@ -73,74 +95,192 @@ public final class ShieldBreakerBridgeTest {
         class_1657 e=new class_1657();e.pos=new Vec(0,2);e.yaw=180;e.blocking=true;
         c.field_1765=new class_3966(e);c.fresh=e;return c;
     }
-    static void publish(Bridge b) throws Exception {b.tickShield(true,b.generation,b.switches,b.hits,3,75,b.back,b.stun,b.simulation,b.hold);}
+    static void publish(Bridge b) throws Exception {b.tickShield(true,b.generation,3,b.returnDelay,b.back);}
     static void step(Bridge b) throws Exception {publish(b);ClientTickEvents.fire(class_310.field_1700);}
     static void recover(class_310 c){c.field_1724.cd=1;c.field_1724.ticks+=40;}
     static void trigger(Bridge b) throws Exception {b.tickTrigger(true,1,b.manual,.98f,.98f,0,0,1,0,false,true,false);}
+    static void completeSwap(Bridge b,class_310 c) throws Exception {
+        check(c.field_1761.attacks==0 && b.selected>=0,"preparation selects without attacking");
+        ++c.field_1724.ticks;
+        f("triggerNotBefore").setLong(b,1);
+        trigger(b);ClientTickEvents.fire(c);
+        check(b.returnPending && c.field_1724.inv.slot==b.selected,"sword held through attack tick");
+        b.restore();
+    }
     public static void main(String[] args) throws Exception {
-        class_310 c=setup();Bridge b=new Bridge();step(b);
-        check(c.field_1724.inv.slot==3 && c.field_1761.syncs==1 && c.field_1761.attacks==0,"select axe before cooldown-ready hit");
-        recover(c);step(b);check(c.field_1761.attacks==1 && c.field_1761.slots.equals(List.of(3)),"one standalone axe attack");
-        f("shieldReturnAt").setLong(b,1);step(b);check(c.field_1724.inv.slot==0 && c.field_1761.syncs==2,"delayed switch back");
-        c=setup();b=new Bridge();b.switches=2;b.hits=2;step(b);step(b);check(c.field_1724.inv.slot==0,"switch delay in game ticks");
-        step(b);check(c.field_1724.inv.slot==3,"switch delay completes");recover(c);step(b);check(c.field_1761.attacks==0,"hit delay after switch");
-        for(int i=0;i<20;i++)publish(b);check(c.field_1761.attacks==0,"render publications do not consume tick delays");step(b);check(c.field_1761.attacks==1,"hit delay completes");
-        c=setup();b=new Bridge();c.field_1724.inv.stacks[3]=new Stack(null);step(b);check(c.field_1761.attacks==0 && c.field_1724.inv.slot==0,"no axe does not attack/swap");
-        c=setup();b=new Bridge();b.back=false;step(b);b.cancelShield();check(c.field_1724.inv.slot==0,"unconsumed preparation rolls back even with Switch Back off");
-        c=setup();b=new Bridge();b.hold=true;publish(b);check(!b.prepareShieldManual(),"Hold Axe does not claim an unrelated vanilla sword click");step(b);check(c.field_1724.inv.slot==0,"Hold Axe prevents sword auto swap");
-        c.field_1724.inv.slot=3;step(b);check(c.field_1761.attacks==1,"Hold Axe accepts existing axe");
-        c=setup();b=new Bridge();b.back=false;step(b);recover(c);step(b);b.cancelShield();check(c.field_1724.inv.slot==3,"Switch Back off keeps axe");
-        c=setup();b=new Bridge();step(b);b.cancelShield();check(c.field_1724.inv.slot==0,"cancel pending switch restores ownership");
-        c=setup();b=new Bridge();step(b);c.field_1724.inv.slot=5;step(b);recover(c);step(b);check(c.field_1724.inv.slot==5 && c.field_1761.attacks==0,"manual slot override persists on same target");
-        c=setup();b=new Bridge();step(b);c.field_1755=new class_437();step(b);check(c.field_1724.inv.slot==0,"menu restores owned slot");
-        c=setup();b=new Bridge();step(b);c.field_1724=new class_746();c.field_1687=new class_638();step(b);check(c.field_1724.inv.slot==0,"new session never receives old restore");
+        bindings=new String[args.length*2];
+        for (int i=0; i<args.length; i++) bindings[2*i]=bindings[2*i+1]=args[i];
+        // 1. Never breaks shield without user clicking.
+        class_310 c=setup();Bridge b=new Bridge();
+        for(int i=0;i<5;i++){++c.field_1724.ticks;step(b);}
+        check(c.field_1761.attacks==0 && c.field_1761.syncs==0 && c.field_1724.inv.slot==0,"never auto-attacks or swaps without click");
+
+        // 2. Manual click swaps locally (zero sync in WndProc), holds across click tick, restores on next START_CLIENT_TICK after returnDelay.
+        b.returnDelay=0;publish(b);
+        check(b.prepareShieldManual(),"manual click prepares axe");
+        check(c.field_1724.inv.slot==3 && c.field_1761.syncs==0,"local swap only in WndProc (no Post packet)");
+        ClientTickEvents.fire(c); // Same tick as click: must wait for handleInputEvents/attackEntity!
+        check(c.field_1724.inv.slot==3 && c.field_1761.syncs==0,"does not restore before attack tick executes");
+        ++c.field_1724.ticks;ClientTickEvents.fire(c); // Next START_CLIENT_TICK
+        check(c.field_1724.inv.slot==0 && c.field_1761.syncs==1,"restores original slot on next START_CLIENT_TICK");
+
+        // 3. Return delay respected across ticks.
+        c=setup();b=new Bridge();b.returnDelay=60;publish(b);
+        check(b.prepareShieldManual(),"manual click with 60ms delay");
+        ++c.field_1724.ticks;ClientTickEvents.fire(c);
+        check(c.field_1724.inv.slot==3,"holds axe before returnDelay elapses");
+        Thread.sleep(75);
+        ++c.field_1724.ticks;ClientTickEvents.fire(c);
+        check(c.field_1724.inv.slot==0 && c.field_1761.syncs==1,"restores after returnDelay on tick");
+
+        // 4. Switch Back off keeps axe.
+        c=setup();b=new Bridge();b.back=false;publish(b);
+        check(b.prepareShieldManual() && c.field_1724.inv.slot==3,"swaps to axe with switchBack off");
+        Thread.sleep(70);++c.field_1724.ticks;ClientTickEvents.fire(c);
+        check(c.field_1724.inv.slot==3 && c.field_1761.syncs==0,"switchBack off keeps axe");
+
+        // 5. Render-frame cancelShield defers restore to START_CLIENT_TICK (never sends Post sync).
+        c=setup();b=new Bridge();b.returnDelay=200;publish(b);
+        check(b.prepareShieldManual(),"prepare before cancel");
+        b.cancelShield();
+        check(c.field_1724.inv.slot==3 && c.field_1761.syncs==0,"cancelShield in render frame defers sync");
+        ++c.field_1724.ticks;ClientTickEvents.fire(c);
+        check(c.field_1724.inv.slot==0 && c.field_1761.syncs==1,"deferred restore runs on next START_CLIENT_TICK");
+
+        // 6. Already holding axe or missing axe returns false.
+        c=setup();b=new Bridge();c.field_1724.inv.slot=3;publish(b);
+        check(!b.prepareShieldManual(),"already holding axe needs no swap");
+        c=setup();b=new Bridge();c.field_1724.inv.stacks[3]=new Stack(null);publish(b);
+        check(!b.prepareShieldManual() && c.field_1724.inv.slot==0,"no axe in hotbar");
+
+        // 7. Guards: facing, filter, using, missing target, invisible.
         for(int invalid=0;invalid<5;invalid++) {
-            c=setup();b=new Bridge();if(invalid==0)((class_1657)c.fresh).yaw=0;
-            if(invalid==1)b.filter=false;if(invalid==2)c.field_1724.using=true;if(invalid==3)c.fresh=null;if(invalid==4)((class_1657)c.fresh).invisible=true;
-            step(b);check(c.field_1761.attacks==0 && c.field_1724.inv.slot==0,"target/facing/using/filter/ray guard "+invalid);
+            c=setup();b=new Bridge();
+            if(invalid==0)((class_1657)c.fresh).yaw=0;
+            if(invalid==1)b.filter=false;
+            if(invalid==2)c.field_1724.using=true;
+            if(invalid==3)c.fresh=null;
+            if(invalid==4)((class_1657)c.fresh).invisible=true;
+            publish(b);check(!b.prepareShieldManual() && c.field_1724.inv.slot==0,"guard "+invalid);
         }
-        c=setup();b=new Bridge();c.field_1724.inv.slot=3;b.changeAtAction=true;step(b);check(c.field_1761.attacks==0,"fresh final target after ownership acquisition");
-        c=setup();b=new Bridge();c.field_1724.inv.slot=3;b.revokeAtAction=true;step(b);check(c.field_1761.attacks==0,"authorization revoked at action");
-        c=setup();b=new Bridge();c.field_1724.inv.slot=3;b.stun=b.simulation=true;Binding.all.get("attack").pressed=true;Binding.all.get("attack").queued=3;c.mouse.left=true;
-        step(b);check(c.field_1761.attacks==2 && c.mouse.downs==2 && c.mouse.ups==2,"standalone opt-in stun and callback pulses");
-        check(Binding.all.get("attack").queued==3 && Binding.all.get("attack").pressed && c.mouse.left,"simulation preserves manual binding queue/hold");
-        c=setup();b=new Bridge();step(b);c.field_1761.failSync=true;
-        try{b.cancelShield();throw new AssertionError("sync failure expected");}catch(ReflectiveOperationException expected){}
-        check((int)f("shieldOldSlot").get(b)==0,"failed restore keeps lease");b.cancelShield();check((int)f("shieldOldSlot").get(b)==-1,"restore retry finishes slot sync");
-        // Actual Java Triggerbot + Shield Breaker, including sword-only policy.
-        c=setup();b=new Bridge();b.stun=true;publish(b);trigger(b);ClientTickEvents.fire(c);
-        check(c.field_1724.inv.slot==3 && c.field_1761.attacks==0,"Triggerbot prepares axe through Java");
-        recover(c);f("triggerNotBefore").setLong(b,1);publish(b);trigger(b);ClientTickEvents.fire(c);
-        check(c.field_1761.attacks==1 && c.field_1761.slots.equals(List.of(3)),"Trigger owns a single hit, no standalone stun duplicate");
-        recover(c);publish(b);trigger(b);ClientTickEvents.fire(c);check(c.field_1761.attacks==1,"preserve Trigger post-hit timing");
-        c=setup();b=new Bridge();b.switches=4;publish(b);trigger(b);ClientTickEvents.fire(c);
-        check(f("shieldTarget").get(b)!=null && (int)f("shieldOldSlot").get(b)==-1,"waiting switch delay tracks a Java candidate");
-        c.fresh=null;ClientTickEvents.fire(c);check(f("shieldTarget").get(b)==null && f("shieldPlayer").get(b)==null,"Trigger target loss clears pre-switch candidate references");
-        c=setup();b=new Bridge();publish(b);trigger(b);ClientTickEvents.fire(c);c.field_1724.inv.slot=5;ClientTickEvents.fire(c);
-        check(f("shieldManualOverride").get(b)!=null,"manual override tracks current target");
-        c.field_1687=new class_638();c.field_1724=new class_746();c.fresh=null;ClientTickEvents.fire(c);
-        check(f("shieldManualOverride").get(b)==null && f("shieldTarget").get(b)==null,"new world drops manual override and candidate references");
-        c=setup();b=new Bridge();publish(b);trigger(b);ClientTickEvents.fire(c);b.cancelTrigger();check(c.field_1724.inv.slot==0,"Trigger cancellation rolls Java axe preparation back");
-        c=setup();b=new Bridge();publish(b);trigger(b);ClientTickEvents.fire(c);c.field_1761.failSync=true;
-        try{b.cancelTrigger();throw new AssertionError("trigger restore failure expected");}catch(ReflectiveOperationException expected){}
-        int synced=c.field_1761.syncs;publish(b);ClientTickEvents.fire(c);
-        check(c.field_1761.syncs==synced+1 && (int)f("shieldOldSlot").get(b)==-1,"tick retries failed Trigger rollback rather than treating it as manual slot change");
+
+        // 8. Manual slot override & world change never overwrite new selection.
+        c=setup();b=new Bridge();b.returnDelay=0;publish(b);
+        check(b.prepareShieldManual(),"prepare for manual override");
+        c.field_1724.inv.slot=5;++c.field_1724.ticks;ClientTickEvents.fire(c);
+        check(c.field_1724.inv.slot==5 && c.field_1761.syncs==0,"manual slot change is never overwritten");
+
+        c=setup();b=new Bridge();b.returnDelay=0;publish(b);
+        check(b.prepareShieldManual(),"prepare for world change");
+        c.field_1724=new class_746();c.field_1687=new class_638();++c.field_1724.ticks;ClientTickEvents.fire(c);
+        check(c.field_1724.inv.slot==0 && c.field_1761.syncs==0,"new world/player never receives old restore");
+
+        // 9. Triggerbot integration when Triggerbot is active.
+        c=setup();b=new Bridge();b.returnDelay=0;publish(b);trigger(b);ClientTickEvents.fire(c);
+        check(c.field_1724.inv.slot==3 && c.field_1761.attacks==0,"Triggerbot prepares axe");
+        ++c.field_1724.ticks; // Slot sync reset the local charge. Do not refill it.
+        f("triggerNotBefore").setLong(b,1);publish(b);trigger(b);ClientTickEvents.fire(c);
+        check(c.field_1761.attacks==1 && c.field_1761.slots.equals(List.of(3)),"Triggerbot attacks once with axe");
+        ++c.field_1724.ticks;ClientTickEvents.fire(c);
+        check(c.field_1724.inv.slot==0,"Triggerbot attack restores slot on next tick");
+
+        c=setup();b=new Bridge();c.field_1724.inv.slot=3;publish(b);
+        b.tickTrigger(true,1,b.manual,.98f,.98f,0,0,2,0,false,true,false);
+        ClientTickEvents.fire(c);
+        check(c.field_1761.slots.equals(List.of(3)) && c.field_1761.syncs==0,"already held axe attacks without swapping");
+
+        for (int change=0;change<3;change++) {
+            c=setup();b=new Bridge();publish(b);trigger(b);ClientTickEvents.fire(c);
+            if (change==0) ((class_1657)c.fresh).blocking=false;
+            if (change==1) c.field_1724.inv.slot=5;
+            if (change==2) ++b.manual;
+            ++c.field_1724.ticks;f("triggerNotBefore").setLong(b,1);
+            publish(b);trigger(b);ClientTickEvents.fire(c);
+            ++c.field_1724.ticks;ClientTickEvents.fire(c); // Deferred restoration.
+            check(c.field_1761.attacks==0 && c.field_1724.inv.slot==(change==1?5:0),
+                "cancel prepared axe on shield, slot or manual input change "+change);
+        }
+
+        // 10. Triggerbot cancellation defers restore to START_CLIENT_TICK.
         c=setup();b=new Bridge();publish(b);trigger(b);ClientTickEvents.fire(c);
-        check(b.prepareShieldManual(),"physical click takes Java slot lease");b.cancelTrigger();
-        check(c.field_1724.inv.slot==3,"Trigger cancel does not steal the pending vanilla axe click");
-        c.field_1761.attack(c.field_1724,c.fresh);f("shieldReturnAt").setLong(b,1);publish(b);ClientTickEvents.fire(c);
-        check(c.field_1724.inv.slot==0 && c.field_1761.attacks==1,"manual takeover still restores slot without an extra attack");
-        c=setup();b=new Bridge();publish(b);
-        b.tickTrigger(true,1,0,.98f,.98f,0,0,1,0,true,true,false);ClientTickEvents.fire(c);
-        publish(b);ClientTickEvents.fire(c);check(c.field_1761.attacks==0 && c.field_1724.inv.slot==0,"Trigger On Click cancellation never enables standalone Shield attack");
-        c=setup();b=new Bridge();publish(b);trigger(b);c.field_1761.failSync=true;ClientTickEvents.fire(c);
-        check((boolean)f("triggerFailed").get(b) && c.field_1724.inv.slot==0,"failed Java trigger switch restores partial preparation");
-        recover(c);publish(b);ClientTickEvents.fire(c);check(c.field_1761.attacks==0,"failed Trigger controller does not replay through standalone Shield");
-        c=setup();b=new Bridge();step(b);b.generation=2;ClientTickEvents.fire(c);check(c.field_1724.inv.slot==0,"generation invalidation restores before another hit");
-        c=setup();b=new Bridge();set(b,"clientTickHooked",false);publish(b);long ticks=(long)f("shieldTick").get(b);publish(b);
-        check((long)f("shieldTick").get(b)==ticks,"render fallback capped rather than frame-rate tick clock");
-        b.stop();check(!(boolean)f("shieldActive").get(b) && f("shieldPlayer").get(b)==null,"stop clears Java references and activity");
-        System.out.println("PASS Shield Breaker Java: "+checks+" checks; delays, leases, failures, simulation, final target, Triggerbot ownership");
+        int syncsBeforeCancel=c.field_1761.syncs;
+        b.cancelTrigger();
+        check(c.field_1761.syncs==syncsBeforeCancel,"Triggerbot cancel in render frame defers slot sync");
+        ++c.field_1724.ticks;ClientTickEvents.fire(c);
+        check(c.field_1724.inv.slot==0 && c.field_1761.syncs==syncsBeforeCancel+1,"Triggerbot cancel restores on next START_CLIENT_TICK");
+
+        b.stop();check(!(boolean)f("shieldActive").get(b) && f("shieldPlayer").get(b)==null,"stop clears references");
+        for (int preferred : new int[]{0,8}) {
+            c=setup();b=new Bridge();((class_1657)c.fresh).blocking=false;
+            b.preHitSlot=preferred;
+            trigger(b);ClientTickEvents.fire(c);
+            check(c.field_1761.slots.equals(List.of(0)) && c.field_1761.syncs==0,
+                "ordinary sword attack with pre-hit preference "+preferred);
+        }
+        c=setup();b=new Bridge();((class_1657)c.fresh).blocking=false;
+        c.field_1724.inv.slot=5;c.field_1724.inv.stacks[5]=new Stack(ROCKET);
+        b.preHitSlot=1;c.field_1761.failReturn=true;
+        trigger(b);ClientTickEvents.fire(c);
+        completeSwap(b,c);
+        check(c.field_1761.attacks==1 && c.field_1724.inv.slot==5,"restore failure retains local rocket");
+        b.preHitSlot=0;c.field_1724.inv.slot=0;c.field_1761.failReturn=false;
+        recover(c);f("triggerNotBefore").setLong(b,1);
+        trigger(b);ClientTickEvents.fire(c);
+        check(c.field_1761.slots.equals(List.of(0,0)),"return sync failure does not block next sword attack");
+        for (int scenario=0; scenario<6; scenario++) {
+            c=setup();b=new Bridge();((class_1657)c.fresh).blocking=false;
+            c.field_1724.inv.slot=5;c.field_1724.inv.stacks[5]=new Stack(ROCKET);
+            b.preHitSlot=8;
+            if (scenario==1) c.field_1724.inv.stacks[7]=new Stack(new Sword());
+            if (scenario==2) c.field_1724.cd=.4f;
+            if (scenario==3) c.field_1724.inv.stacks[0]=new Stack(null);
+            if (scenario==4) b.preHitSlot=0;
+            if (scenario==5) c.field_1761.failSync=true;
+            trigger(b);ClientTickEvents.fire(c);
+            if(scenario<2) completeSwap(b,c);
+            check(c.field_1724.inv.slot==5,"pre-hit retains rocket slot "+scenario);
+            if (scenario<2) {
+                check(c.field_1761.attacks==1 && c.field_1761.slots.get(0)==(scenario==1?7:0)
+                    && c.field_1761.syncs==2,"one sword strike and restore "+scenario);
+            } else check(c.field_1761.attacks==0 && c.field_1761.syncs==(scenario==5?1:0),"pre-hit guard "+scenario);
+        }
+        // No Triggerbot toggle or generation change after a failed rocket swap.
+        recover(c);
+        f("triggerNotBefore").setLong(b,1);
+        trigger(b);ClientTickEvents.fire(c);
+        check(c.field_1761.attacks==0,"failed rocket swap is not replayed");
+        c.field_1724.inv.slot=0;
+        trigger(b);ClientTickEvents.fire(c);
+        check(c.field_1761.slots.equals(List.of(0)),"sword works while failed pre-hit is still enabled");
+        recover(c);f("triggerNotBefore").setLong(b,1);b.preHitSlot=0;
+        trigger(b);ClientTickEvents.fire(c);
+        check(c.field_1761.slots.equals(List.of(0,0)),"sword works after turning off pre-hit alone");
+        recover(c);f("triggerNotBefore").setLong(b,1);b.preHitSlot=8;c.field_1724.inv.slot=5;
+        trigger(b);ClientTickEvents.fire(c);
+        ++c.field_1724.ticks;f("triggerNotBefore").setLong(b,1);
+        trigger(b);ClientTickEvents.fire(c);b.restore();
+        check(c.field_1761.slots.equals(List.of(0,0,0)) && c.field_1724.inv.slot==5,"fresh pre-hit after toggle");
+        f("triggerFailed").setBoolean(b,true);
+        recover(c);c.field_1724.inv.slot=0;b.preHitSlot=0;
+        f("triggerNotBefore").setLong(b,1);
+        trigger(b);ClientTickEvents.fire(c);
+        check(c.field_1761.attacks==3,"ordinary failure still suspends current activation");
+        b.deactivateTrigger();
+        b.tickTrigger(true,2,b.manual,.98f,.98f,0,0,1,0,false,true,false);
+        ClientTickEvents.fire(c);
+        check(c.field_1761.attacks==4,"sword works after re-enabling Triggerbot");
+        for (int mode=0;mode<3;mode++) {
+            c=setup();b=new Bridge();((class_1657)c.fresh).blocking=false;
+            c.field_1724.inv.slot=5;c.field_1724.inv.stacks[5]=new Stack(ROCKET);b.preHitSlot=1;
+            trigger(b);ClientTickEvents.fire(c);
+            if(mode==0)b.preHitSlot=0;
+            if(mode==1)c.field_1724.inv.slot=4;
+            if(mode==2)c.fresh=null;
+            ++c.field_1724.ticks;f("triggerNotBefore").setLong(b,1);
+            trigger(b);ClientTickEvents.fire(c);
+            check(c.field_1761.attacks==0 && c.field_1724.inv.slot==(mode==1?4:5),"cancel prepared sword "+mode);
+        }
+        System.out.println("PASS Shield Breaker Java: "+checks+" checks");
     }
 }
 class class_310 {
@@ -152,16 +292,18 @@ class class_3966 extends class_239 {class_1297 entity;class_3966(class_1297 e){e
 class Vec {double x,z;Vec(double x,double z){this.x=x;this.z=z;}}
 class class_1297 {boolean alive=true,invisible;float yaw;double fall;Vec pos=new Vec(0,0);public boolean method_5805(){return alive;}public boolean alive(){return alive;}public boolean invisible(){return invisible;}public boolean ground(){return true;}public boolean no(){return false;}public int id(){return 7;}}
 class class_1309 extends class_1297 {float cd=1;int ticks=30;boolean using,blocking;public boolean using(){return using;}public boolean blocking(){return blocking;}public float cooldown(float delta){return cd;}public boolean blind(Object x){return false;}}
-class class_1657 extends class_1309 {Inventory inv=new Inventory();public Inventory inventory(){return inv;}public double range(){return 3;}public void swing(Object hand){}}
+class class_1657 extends class_1309 {Inventory inv=new Inventory();Cooldowns cooldowns=new Cooldowns();public Inventory inventory(){return inv;}public Cooldowns cooldowns(){return cooldowns;}public double range(){return 3;}public void swing(Object hand){}}
+class Cooldowns {public boolean cooling(Stack s){return false;}}
 class class_746 extends class_1657 {public static class_239 pick(class_1297 p,double b,double e,float delta){return new class_3966(class_310.field_1700.fresh);}}
 class Mob extends class_1309 {} class Animal extends Mob {} class Axe {} class Sword {}
 class Stack {Object item;Stack(Object i){item=i;}public boolean empty(){return item==null;}public Object item(){return item;}}
 class Inventory {int slot;Stack[] stacks=new Stack[9];Inventory(){Arrays.setAll(stacks,i->new Stack(null));}public Stack stack(int i){return stacks[i];}}
-class class_636 {int syncs,attacks;boolean failSync;List<Integer> slots=new ArrayList<>();public void sync(){if(failSync){failSync=false;throw new IllegalStateException("slot sync failure");}++syncs;class_310.field_1700.field_1724.cd=0;class_310.field_1700.field_1724.ticks=0;}public void attack(class_1657 p,class_1297 e){++attacks;slots.add(p.inv.slot);p.cd=0;p.ticks=0;}}
+class class_1792 {}
+class class_1802 { public static final class_1792 field_8639 = new class_1792(); }
+class class_636 {public void method_2911(){sync();} int syncs,attacks;boolean failSync,failReturn;List<Integer> slots=new ArrayList<>();public void sync(){if(failSync || (failReturn && syncs==1)){failSync=false;throw new IllegalStateException("slot sync failure");}++syncs;class_310.field_1700.field_1724.cd=0;class_310.field_1700.field_1724.ticks=0;}public void attack(class_1657 p,class_1297 e){++attacks;slots.add(p.inv.slot);p.cd=0;p.ticks=0;}}
 class Window {public long handle(){return 7;}}
 class Input {Input(int button,int mods){}}
 class Key {static final Object MOUSE=new Object();public int code(){return 0;}public Object category(){return MOUSE;}}
 class Binding {static Map<String,Binding> all=new HashMap<>();Key key=new Key();boolean pressed;int queued;}
 class Mouse {boolean left;int downs,ups;public void callback(long handle,Input input,int action){if(action==1)++downs;else ++ups;left=action==1;for(Binding b:Binding.all.values()){b.pressed=left;if(left)++b.queued;}}}
-
 class InputApi {public static int poll(long handle,int button){return 0;}}

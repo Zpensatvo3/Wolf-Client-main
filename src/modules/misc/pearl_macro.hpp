@@ -24,6 +24,9 @@ class pearl_macro : public module
 
 	private:
         std::atomic_bool native_fallback_{false}, reset_requested_{true};
+        std::atomic<std::uint64_t> generation_{1};
+        std::uint64_t active_generation_ = 0;
+        bool active_cycle_ = false;
 		modules::settings::store<module_settings::pearl_macro> settings_;
 		enum class State { IDLE, WAIT_SWITCH, HOLD_USE, WAIT_RETURN };
 		State state = State::IDLE;

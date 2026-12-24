@@ -24,26 +24,26 @@ void modules::crystal_aura::render_options()
 {
     const bool changed = gui::settings::edit(settings_, module_settings::crystal_aura::schema(), [](module_settings::crystal_aura& c) {
         const bool is_safe = c.place_delay_ms == 120 && c.break_delay_ms == 110 && c.damage_check && c.max_self_damage <= 8.1f;
-        const bool is_fast = c.place_delay_ms == 55 && c.break_delay_ms == 50 && c.damage_check && c.max_self_damage >= 11.9f && c.max_self_damage <= 12.1f;
-        const bool is_max = c.place_delay_ms == 15 && c.break_delay_ms == 15 && c.place_range >= 4.9f;
+        const bool is_fast = c.place_delay_ms == 25 && c.break_delay_ms == 25 && c.damage_check && c.max_self_damage >= 11.9f && c.max_self_damage <= 12.1f;
+        const bool is_max = c.place_delay_ms == 0 && c.break_delay_ms == 0 && c.switch_delay_ms == 0 && c.place_range >= 4.45f;
         const gui::settings::preset_option presets[]{
             { "Safe", "120/110 ms delays, strict 8.0 max self damage", is_safe },
-            { "Fast", "55/50 ms delays, balanced PvP crystal speed", is_fast },
-            { "Max", "15/15 ms delays, 5.0 place / 4.0 break range", is_max }
+            { "Fast", "25/25 ms delays, 3.0 survival break reach", is_fast },
+            { "Max", "0/0 ms tick-synced delays, 4.5 place / 3.0 break reach", is_max }
         };
         const int chosen = gui::settings::render_presets(presets);
         if (chosen == 0) {
             c.place_enabled = true; c.break_enabled = true; c.auto_switch = true; c.restore_slot = true;
             c.place_range = 4.2f; c.break_range = 3.0f; c.place_delay_ms = 120; c.break_delay_ms = 110;
-            c.damage_check = true; c.min_damage = 4.0f; c.max_self_damage = 8.0f; c.switch_delay_ms = 80;
+            c.damage_check = true; c.min_damage = 4.0f; c.max_self_damage = 8.0f; c.switch_delay_ms = 50;
         } else if (chosen == 1) {
             c.place_enabled = true; c.break_enabled = true; c.auto_switch = true; c.restore_slot = true;
-            c.place_range = 4.5f; c.break_range = 3.4f; c.place_delay_ms = 55; c.break_delay_ms = 50;
-            c.damage_check = true; c.min_damage = 2.5f; c.max_self_damage = 12.0f; c.switch_delay_ms = 60;
+            c.place_range = 4.5f; c.break_range = 3.0f; c.place_delay_ms = 25; c.break_delay_ms = 25;
+            c.damage_check = true; c.min_damage = 2.5f; c.max_self_damage = 12.0f; c.switch_delay_ms = 0;
         } else if (chosen == 2) {
             c.place_enabled = true; c.break_enabled = true; c.auto_switch = true; c.restore_slot = true;
-            c.place_range = 5.0f; c.break_range = 4.0f; c.place_delay_ms = 15; c.break_delay_ms = 15;
-            c.damage_check = true; c.min_damage = 1.5f; c.max_self_damage = 16.0f; c.switch_delay_ms = 50;
+            c.place_range = 4.5f; c.break_range = 3.0f; c.place_delay_ms = 0; c.break_delay_ms = 0;
+            c.damage_check = true; c.min_damage = 1.5f; c.max_self_damage = 16.0f; c.switch_delay_ms = 0;
         }
         gui::settings::render(c, module_settings::crystal_aura::schema());
     });

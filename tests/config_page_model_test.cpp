@@ -24,6 +24,10 @@ int main()
     assert(list.size() == 1 && list[0]->id == 2);
     assert(model::filter(library, model::collection::local, "Arena", favourites, model::order::name).size() == 1);
     assert(model::filter(library, model::collection::local, "Survival", favourites, model::order::name).size() == 1);
+    list = model::filter(library, model::collection::local, "", favourites, model::order::created, true);
+    assert(list.front()->id == 1 && list.back()->id == 4);
+    list = model::filter(library, model::collection::local, "", favourites, model::order::name, true);
+    assert(list.front()->id == 1 && list.back()->id == 2);
     assert(model::trim("  \n \t").empty());
     char short_text[4]{};
     model::copy_utf8(short_text, "ab\xc4\xb1" "c");

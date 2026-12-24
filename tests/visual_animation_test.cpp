@@ -1,5 +1,4 @@
 #include "../src/modules/visual/visual_effects_logic.hpp"
-#include "../src/modules/visual/sky_animation.hpp"
 #include <cassert>
 #include <limits>
 
@@ -7,33 +6,7 @@ using namespace visual_effects_logic;
 
 int main()
 {
-    assert(circle_segments(0.)==12);
-    assert(circle_segments(std::numeric_limits<double>::quiet_NaN())==12);
-    assert(circle_segments(1e20)==128);
-    int previous_segments=0;
-    for (double radius=.5;radius<=4096.;radius*=1.2) {
-        const int count=circle_segments(radius);
-        assert(count>=12 && count<=128 && count%4==0 && count>=previous_segments);
-        if (count<128) assert(radius*(1.-std::cos(3.14159265358979323846/count))<=.350001);
-        previous_segments=count;
-    }
-    assert(envelope(-.1) == 0. && envelope(0.) == 0.);
-    assert(envelope(1.) == 0. && envelope(1.1) == 0.);
     assert(smoothstep(-1.) == 0. && smoothstep(2.) == 1.);
-    assert(ease_out(-1.) == 0. && ease_out(2.) == 1.);
-    double previous_growth = 0.;
-    for (int frame = 0; frame <= 1000; ++frame)
-    {
-        const double t = frame / 1000.;
-        const double alpha = envelope(t), growth = ease_out(t);
-        assert(std::isfinite(alpha) && alpha >= 0. && alpha <= 1.);
-        assert(growth >= previous_growth && growth <= 1.);
-        previous_growth = growth;
-        if (t >= .1) assert(envelope(t + .001) <= alpha);
-    }
-    // Both ends fade gently; a new effect never flashes at full opacity.
-    assert(envelope(.001) < .001 && envelope(.999) < .00001);
-    assert(envelope(.05) < envelope(.1));
     assert(response(0., 14.) == 0.f && response(-1., 14.) == 0.f);
     assert(response(std::numeric_limits<double>::quiet_NaN(), 14.) == 0.f);
     const auto settle = [](int fps) {
@@ -55,6 +28,22 @@ int main()
     assert(counterclockwise< -179.f && counterclockwise> -180.f);
     assert(smooth_angle(10.f,350.f,1./60.,true)==-10.f);
     assert(smooth_angle(45.f,90.f,0.,false)==45.f);
+
+    // Short, exactly fitting and normal vertical ESP bars at different font sizes.
+    for (float glyph : {8.f, 15.f, 19.5f, 32.f}) {
+        for (int pixels = 0; pixels <= 256; ++pixels) {
+            const float top = 50.f, bottom = top + pixels;
+            for (float hp : {0.f, .25f, .5f, .75f, 1.f}) {
+                const float fill = bottom - pixels * hp;
+                const float y = health_label_y(top, bottom, fill, glyph);
+                assert(std::isfinite(y));
+                if (pixels + 4.f < glyph)
+                    assert(y + glyph * .5f == (top + bottom) * .5f);
+                else
+                    assert(y == std::clamp(fill - glyph * .5f, top - 2.f, bottom - glyph + 2.f));
+            }
+        }
+    }
 
     health_animation health;
     health.update(1.f,0.,false);
@@ -83,54 +72,4 @@ int main()
     const auto slow=damage_settle(30), fast=damage_settle(144);
     assert(std::abs(slow.shown-fast.shown)<.00001f);
     assert(std::abs(slow.trailing-fast.trailing)<.00001f);
-
-    assert(sky_animation::atmosphere(1,5)==3);
-    assert(sky_animation::atmosphere(1,4)==4);
-    assert(sky_animation::atmosphere(1,0)==2);
-    assert(sky_animation::atmosphere(0,5)==0);
-    assert(sky_animation::atmosphere(2,5)==2);
-    const auto sky_clock=[](int fps) {
-        sky_animation::motion clock;
-        for (int i=0;i<=fps*10;++i) clock.advance(double(i)/fps,true,true,false,1.f);
-        return clock;
-    };
-    auto sky30=sky_clock(30),sky144=sky_clock(144);
-    assert(std::abs(sky30.time-10.)<1e-9);
-    assert(std::abs(sky30.time-sky144.time)<1e-9);
-    assert(std::abs(sky30.rotation-sky144.rotation)<1e-9);
-    const double phase=sky30.time,rotation=sky30.rotation;
-    sky30.advance(10.1,true,true,true,1.f);
-    assert(sky30.time==phase && sky30.rotation==rotation);
-    sky30.advance(10.2,false,false,false,1.f);
-    assert(sky30.time==phase && sky30.rotation==rotation);
-    sky30.pause(); sky30.advance(100.,true,true,false,1.f);
-    assert(sky30.time==phase && sky30.rotation==rotation);
-    sky30.advance(101.,true,true,false,1.f);
-    assert(sky30.time==phase); // Long interruption must not jump the sky.
-    sky30.advance(101.1,true,true,false,2.f);
-    assert(std::abs(sky30.time-phase-.2)<1e-9);
-    sky30.advance(std::numeric_limits<double>::quiet_NaN(),true,true,false,1.f);
-    assert(std::isfinite(sky30.time) && std::isfinite(sky30.rotation));
-    sky_animation::motion wrapping;
-    wrapping.time=628.3185307179586-.05;
-    wrapping.advance(0.,true,false,false,1.f);
-    wrapping.advance(.1,true,false,false,1.f);
-    assert(std::abs(wrapping.time-.05)<1e-9);
-    sky_animation::panorama_transition transition;
-    transition.reset(0);
-    transition.advance(4,.325,false);
-    assert(transition.from==0 && transition.to==4 && std::abs(transition.blend()-.5f)<.00001f);
-    transition.advance(5,0.,false); // Rapid changes cannot replace either visible texture.
-    assert(transition.from==0 && transition.to==4 && std::abs(transition.blend()-.5f)<.00001f);
-    transition.advance(5,.325,false);
-    assert(transition.blend()==1.f);
-    transition.advance(5,0.,false);
-    assert(transition.from==4 && transition.to==5 && transition.blend()==0.f);
-    transition.advance(2,0.,true);
-    assert(transition.from==2 && transition.to==2 && transition.blend()==1.f);
-    for (int fps : {30,60,144}) {
-        transition.reset(0);
-        for (int i=0;i<fps;++i) transition.advance(3,1./fps,false);
-        assert(transition.to==3 && transition.blend()==1.f);
-    }
 }

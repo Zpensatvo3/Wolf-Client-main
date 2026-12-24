@@ -36,7 +36,7 @@ def main():
             syntax = ["/Zs"] if msvc else ["-fsyntax-only"]
             for source in ("src/platform/adapter/game_adapter.cpp", "src/platform/adapter/item_model.cpp", "src/utils/version_manager.cpp"):
                 subprocess.run(common + syntax + [str(ROOT / source)], cwd=work, check=True)
-            for header in ("src/modules/visual/chams_model.hpp", "src/modules/visual/sky_bindings.hpp", "src/modules/vape/game_bindings.hpp"):
+            for header in ("src/modules/visual/chams_model.hpp", "src/modules/vape/game_bindings.hpp"):
                 probe = work / "header.cpp"
                 probe.write_text(f'#include "{(ROOT / header).as_posix()}"\n', encoding="utf-8")
                 subprocess.run(common + syntax + [str(probe)], cwd=work, check=True)

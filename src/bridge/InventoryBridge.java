@@ -38,11 +38,6 @@ public final class InventoryBridge {
     private boolean mouseLastRight, mouseLastLeft, mouseCursorWasEmpty = true, mouseCursorKnown;
     private Method isSprinting, setSprinting, flag, setFlag;
     private Field inputField, inputFlagsField, movementForward, movementSideways, jumpingField;
-    private Field networkField;
-    private Method sendPacketMethod;
-    private java.lang.reflect.Constructor<?> packetConstructor;
-    private java.lang.reflect.Constructor<?> stopSprintingConstructor, stopSprintingConstructor3;
-    private Object stopSprintingMode;
     private Object emptyInput;
 
     public InventoryBridge(ClassLoader loader, int target) throws ReflectiveOperationException {
@@ -266,47 +261,6 @@ public final class InventoryBridge {
                 }
             }
 
-            Class<?> networkType = load("class_634");
-            Class<?> inputPacketClass = load("class_2851");
-            networkField = field(playerType, "field_3944", networkType, false);
-            for (Class<?> c = networkType; c != null; c = c.getSuperclass()) {
-                for (Method m : c.getDeclaredMethods()) {
-                    if ((m.getName().equals("method_2883") || m.getName().equals("sendPacket")) && m.getParameterCount() == 1) {
-                        m.setAccessible(true);
-                        sendPacketMethod = m;
-                        break;
-                    }
-                }
-                if (sendPacketMethod != null) break;
-            }
-            for (java.lang.reflect.Constructor<?> ctor : inputPacketClass.getDeclaredConstructors()) {
-                if (ctor.getParameterCount() == 1) {
-                    ctor.setAccessible(true);
-                    packetConstructor = ctor;
-                    break;
-                }
-            }
-
-            Class<?> commandClass = load("class_2848");
-            Class<?> commandModeClass = load("class_2848$class_2849");
-            if (commandClass != null && commandModeClass != null) {
-                for (Object constant : commandModeClass.getEnumConstants()) {
-                    if ("STOP_SPRINTING".equals(constant.toString()) || ((Enum<?>) constant).name().equals("field_12985")) {
-                        stopSprintingMode = constant;
-                        break;
-                    }
-                }
-                for (java.lang.reflect.Constructor<?> ctor : commandClass.getDeclaredConstructors()) {
-                    if (ctor.getParameterCount() == 2 && ctor.getParameterTypes()[1] == commandModeClass) {
-                        ctor.setAccessible(true);
-                        stopSprintingConstructor = ctor;
-                        break;
-                    } else if (ctor.getParameterCount() == 3 && ctor.getParameterTypes()[1] == commandModeClass) {
-                        ctor.setAccessible(true);
-                        stopSprintingConstructor3 = ctor;
-                    }
-                }
-            }
         } catch (Throwable ignored) {}
     }
     private void suppressInput(Object p) {
@@ -325,49 +279,24 @@ public final class InventoryBridge {
             }
         } catch (Throwable ignored) {}
     }
-    private void sendStopSprinting(Object p) {
-        if (p == null || networkField == null || sendPacketMethod == null || stopSprintingMode == null) return;
-        try {
-            Object net = networkField.get(p);
-            if (net != null) {
-                Object packet = null;
-                if (stopSprintingConstructor != null) {
-                    packet = stopSprintingConstructor.newInstance(p, stopSprintingMode);
-                } else if (stopSprintingConstructor3 != null) {
-                    packet = stopSprintingConstructor3.newInstance(p, stopSprintingMode, 0);
-                }
-                if (packet != null) {
-                    sendPacketMethod.invoke(net, packet);
-                }
-            }
-        } catch (Throwable ignored) {}
-    }
 
-    private void sendNeutralInput(Object p) {
-        if (p == null || networkField == null || sendPacketMethod == null || packetConstructor == null || emptyInput == null) return;
+    private void clearSprintAndInput(Object p) {
+        if (p == null) return;
         try {
-            Object net = networkField.get(p);
-            if (net != null) {
-                Object packet = packetConstructor.newInstance(emptyInput);
-                sendPacketMethod.invoke(net, packet);
+            if (isSprinting != null && (boolean) isSprinting.invoke(p)) {
+                setSprinting.invoke(p, false);
             }
+            if (flag != null && (boolean) flag.invoke(p, 3)) {
+                setFlag.invoke(p, 3, false);
+            }
+            suppressInput(p);
         } catch (Throwable ignored) {}
     }
 
     private void safeClick(Object interaction, Object p, int sync, int slot, int button, Object action)
             throws ReflectiveOperationException {
         if (interaction == null || p == null || slot < 0) return;
-        try {
-            if (isSprinting != null && (boolean) isSprinting.invoke(p)) {
-                setSprinting.invoke(p, false);
-                sendStopSprinting(p);
-            }
-            if (flag != null && (boolean) flag.invoke(p, 3)) {
-                setFlag.invoke(p, 3, false);
-            }
-            suppressInput(p);
-            sendNeutralInput(p);
-        } catch (Throwable ignored) {}
+        clearSprintAndInput(p);
         click.invoke(interaction, sync, slot, button, action, p);
     }
     private void mouseClick(Object s, Object h, Object interaction, Object p, int sync, Object slotObj, int slotIdx,
@@ -375,15 +304,7 @@ public final class InventoryBridge {
             throws ReflectiveOperationException {
         if (slotIdx < 0 || slotObj == null || isMouseSlotRestricted(p, s, h, slotObj, allowArmorSlots)) return;
         if (creativeScreen != null && creativeScreen.isInstance(s) && screenOnMouseClick != null) {
-            try {
-                if (isSprinting != null && (boolean) isSprinting.invoke(p)) {
-                    setSprinting.invoke(p, false);
-                    sendStopSprinting(p);
-                }
-                if (flag != null && (boolean) flag.invoke(p, 3)) setFlag.invoke(p, 3, false);
-                suppressInput(p);
-                sendNeutralInput(p);
-            } catch (Throwable ignored) {}
+            clearSprintAndInput(p);
             screenOnMouseClick.invoke(s, slotObj, slotId.getInt(slotObj), button, action);
             return;
         }

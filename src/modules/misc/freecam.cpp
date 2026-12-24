@@ -1,7 +1,10 @@
 #include "freecam.hpp"
 #include "freecam_engine.hpp"
 #include "../../gui/gui.hpp"
+#include "../../gui/widgets.hpp"
 #include "../../platform/jni/jni_context.hpp"
+#include "../../services/game/client_context.hpp"
+#include "../../services/game/world_bridge.hpp"
 #include "../../services/game/overlay_context.hpp"
 #include "../../services/game/render_frame_cache.hpp"
 #include "../../services/input/input_service.hpp"
@@ -274,11 +277,13 @@ struct modules::freecam::runtime
             saved_pose = engine.pose();
             has_saved_pose = true;
         }
+        if (camera_entity) services::game::world_bridge::set_freecam_view(nullptr,nullptr);
         if (camera_entity && client && player && client.setCameraEntity.is_valid())
         {
             client.setCameraEntity.call(maps::Entity(player.object_instance, false));
             platform::jni_context::clear_exception();
         }
+        services::game::set_unculled_terrain(services::game::terrain_owner::freecam, false, client.object_instance);
         camera_entity = maps::ArmorStandEntity{};
         engine.reset();
         if (reset_session)
@@ -414,8 +419,15 @@ void modules::freecam::render_overlay()
             state.has_last_frame = true;
 
             sync_camera_entity(state.camera_entity, state.engine.pose());
+            if (!services::game::world_bridge::set_freecam_view(state.camera_entity.object_instance,player.object_instance)) {
+                state.release(context.instance,player);
+                enabled=false;
+                gui::push_workspace_toast("Freecam targeting unavailable. Restart Minecraft and try again.",false);
+                return;
+            }
             context.instance.setCameraEntity.call(maps::Entity(state.camera_entity.object_instance, false));
             platform::jni_context::clear_exception();
+            services::game::set_unculled_terrain(services::game::terrain_owner::freecam, true, context.instance.object_instance);
             return;
         }
 
@@ -426,6 +438,7 @@ void modules::freecam::render_overlay()
             return;
         }
 
+        services::game::set_unculled_terrain(services::game::terrain_owner::freecam, true, context.instance.object_instance);
         const auto now = steady_clock::now();
         const double dt = state.has_last_frame
             ? std::chrono::duration<double>(now - state.last_frame).count()

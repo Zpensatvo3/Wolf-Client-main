@@ -1,22 +1,30 @@
 # Modül kataloğu ve config sözleşmesi
 
-OneStep kataloğu toplam **65 modül** içerir. Tam kayıt listesi ve kararlı kimlik (`stable_id`) otoritesi `src/modules/module_catalog.cpp` ile `src/modules/settings_manifest.json` dosyalarıdır.
+`src/modules/module_catalog.cpp` güncel kayıt otoritesidir ve 51 ID içerir. Aşağıdaki tablo menüdeki kategori eşlemesini gösterir. World ve Friends gibi kaynak kategorileri Client altında toplanır.
 
-## Modül rehberleri
+| Menü kategorisi | Stable ID | Adet |
+| --- | --- | ---: |
+| Combat | `click_aim_assist`, `vape_aim_assist` (Aim Assist), `triggerbot`, `mace_swap`, `auto_pre_hit`, `anchor_macro`, `safe_anchor`, `hit_crystal`, `crystal_aura`, `jump_reset`, `shield_breaker` | 11 |
+| Movement | `sprint`, `no_jump_delay`, `fast_stop`, `strafe`, `fly`, `inv_walk`, `bridge_assist` | 7 |
+| Player | `auto_totem`, `elytra_swapper`, `auto_armor`, `macro`, `hotbar_optimizer`, `pot_refill`, `mouse_tweaks` | 7 |
+| Visuals | `watermark`, `arraylist`, `glow_esp`, `chams`, `player_esp`, `item_esp`, `storage_esp`, `block_esp`, `xray`, `radar`, `full_bright`, `optimizer`, `nametag`, `freecam`, `trajectories` | 15 |
+| Client | `friends_manager`, `click_gui`, `panic` (Self Destruct), `notifications`, `nameprotect`, `anti_bot`, `pearl_macro`, `chest_stealer`, `auto_tool`, `fast_place`, `fast_exp` | 11 |
+| **Toplam** | | **51** |
 
-- [Combat modülleri](combat.md) — Anti Bot, Triggerbot, Jump Reset, Vape Aim Assist, Auto Totem, Hit Crystal
-- [Aim Assist V2 ve Click Aim Assist](aim-assist.md) — V2 interpolasyon modeli ve birleştirilmiş Legit/Blatant Click Aim Assist
-- [Anchor Macro ve Safe Anchor](anchor-and-safe-anchor.md) — Normal/Legit Java denetleyicisi ve native Safe Anchor koruma akışı
-- [Crystal Aura](crystal-aura.md) — Java özellik 8 yeniden tasarımı, hasar tahmini ve sunucu teyit akışı
-- [Shield Breaker](shield-breaker.md) — Java özellik 9 ve Triggerbot slot koordinasyonu
-- [Movement, Player ve World yardımcıları](movement-and-utility.md) — Inv Walk, No Jump Delay, Fast Stop, Strafe, Macro, Inventory Profile, Hotbar Optimizer, Freecam, Pot Refill, Auto Tool, Fast Place, Fast Exp, Mouse Tweaks, Bridge Assist, Pearl Macro
-- [Visuals, HUD ve Kozmetikler](visuals-and-cosmetics.md) — ESP, Chams, Target HUD, Radar, Spotify HUD, Sky, View Model, NameProtect, Cape/Wings/China Hat, ArrayList
+Friends Manager ve Self Destruct gibi özel girişlerin kart/atama davranışını GrimUI belirler. Auto Totem, Anti Bot ve NameProtect rehberlerde işlevsel olarak ayrıca ele alınır.
 
-## Ayarlar ve config sözleşmesi
+**Manifest durumu:** `src/modules/settings_manifest.json` ve `tests/test_repository_hygiene.py` 50 ID'lik eski tabanı içerir. Yeni `auto_pre_hit` kaydı ve `src/modules/combat/settings/auto_pre_hit_settings.hpp` kodda mevcuttur. Manifest/test tabanı eşleştirilene kadar katalog tutarlılığı doğrulamasında fark beklenir.
 
-- `src/modules/core/setting_schema.hpp` bool, tamsayı, ondalıklı sayı, aralık, renk, metin listesi ve enum alanlarını tanımlar; `src/ui/settings_renderer.hpp` bunları ortak kontrollerle çizer.
-- Combat, utility ve visual ayarları kilitli snapshot depoları kullanır; HUD ve ArrayList tercihleri render katmanındadır.
-- `Friends Manager`, `Click GUI`, `Self Destruct`, `Full Bright`, `No Jump Delay` ve `Fast Stop` modüle özel config alanı taşımaz.
-- Public config kökü `modules` dizisidir (`id`, `enabled`, `keybind`, `settings`). Sınırlar: **96 KB**, en fazla **128 modül**, JSON derinliği **32**.
-- Configler, arkadaşlar ve tuş atamaları bulutta saklanır. Paylaşım kodları arkadaşları ve özel tuş atamalarını içermez.
-- Arayüz yerleşimi için [GrimUI ve Keybinds](../architecture/grim-ui.md), Java I/O sınırları için [Hibrit Java Köprüleri](../architecture/hybrid-bridges.md) belgelerine bak.
+## Ayarlar ve profiller
+
+- `src/modules/core/setting_schema.hpp` bool, tamsayı, ondalık, aralık, renk, enum ve metin alanları için şema sağlar. `src/ui/settings_renderer.hpp` ortak kontrol, koşullu görünürlük ve açıklamaları işler.
+- Ayarların sahibi ilgili modüldür. Snapshot store, kilitli veri ve render tercihleri farklı yaşam döngülerine göre kullanılır.
+- Public config kökü `modules` dizisidir; her kayıtta `id`, `enabled`, `keybind`, `settings` bulunur. Parser sınırları 96 KB, 128 modül ve JSON derinliği 32'dir.
+- Özel tuş profili menü tuşunu ve modül atamalarını ayrı taşır. Bulut paylaşımı kişisel atamaları ve arkadaş listesini dışarıda bırakır.
+- Kaydedilmiş profil yükleme sırasında stable ID kullanılır. Eski Click Aim Assist, Anchor ve Auto Totem alias'ları public config kodunda işlenir.
+
+## Ayrıntılı rehberler
+
+[Combat](combat.md) · [Aim Assist](aim-assist.md) · [Anchor](anchor-and-safe-anchor.md) · [Crystal Aura](crystal-aura.md) · [Shield Breaker](shield-breaker.md) · [Movement ve yardımcılar](movement-and-utility.md) · [Visuals ve HUD](visuals-and-cosmetics.md)
+
+[GrimUI](../architecture/grim-ui.md) · [OneStep Cloud](../../cloud/README.md)

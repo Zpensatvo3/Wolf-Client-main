@@ -1,9 +1,12 @@
 #pragma once
 
 #include "../../mappings.hpp"
+#include "terrain_visibility.hpp"
 
 namespace services::game
 {
+    void set_unculled_terrain(terrain_owner owner, bool enable, jobject client = nullptr);
+
     struct client_context
     {
         maps::MinecraftClient instance{};

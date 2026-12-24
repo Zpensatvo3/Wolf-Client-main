@@ -5,41 +5,31 @@
 
 namespace gui::ui_state
 {
-    enum class layout_mode : int
-    {
-        vertical_columns = 0,
-        horizontal_workspace = 1
-    };
-
-    enum class energy_quality : int
-    {
-        low = 0,
-        medium = 1,
-        high = 2
-    };
-
     struct hud_placement
     {
         float x = 10.f, y = 10.f, scale = 1.f;
         bool visible = true;
     };
 
+    enum hud_index { watermark, arraylist, performance, coordinates, overlay_count };
+
     struct preferences
     {
-        int version = 1;
-        layout_mode layout = layout_mode::horizontal_workspace;
-        energy_quality energy = energy_quality::medium;
         bool reduce_motion = false;
+        bool backdrop_blur = true;
+        bool accent_glow = true;
+        float accent_speed = 1.0f;
+        float panel_opacity = 0.76f;
+        float backdrop_dim = 0.f;
         bool show_profiler = false;
-        bool has_geometry = false;
-        ImVec2 window_position = ImVec2(0.0f, 0.0f);
-        ImVec2 window_size = ImVec2(1280.0f, 620.0f);
         bool has_hud_layout = false;
-        std::array<hud_placement, 5> hud_layout{{ {10, 10, 1}, {10, 10, 1.12f}, {22, 60, 1.2f}, {360, 260, 1, false}, {18, 220, 1, false} }};
+        // FPS/BPS and coordinates use a right inset and a fraction of available vertical space.
+        std::array<hud_placement, overlay_count> hud_layout{{
+            {10, 10, 1}, {10, 10, 1.12f}, {8, .72f, 1}, {8, .51f, 1}
+        }};
     };
 
     preferences& get_preferences();
     void load_preferences();
     void mark_preferences_dirty();
-    void flush_preferences(bool force = false, bool interacting = false);
 }

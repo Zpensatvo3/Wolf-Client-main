@@ -7,8 +7,8 @@ namespace module_settings
     {
         bool auto_switch = true;
         bool restore_slot = true;
-        int place_delay = 28;
-        int break_delay = 24;
+        int place_delay = 0;
+        int break_delay = 0;
         bool operator==(const hit_crystal&) const = default;
         static std::span<const modules::settings::descriptor<hit_crystal>> schema()
         {

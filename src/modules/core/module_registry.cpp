@@ -2,10 +2,13 @@
 #include "module_runtime_state.hpp"
 #include "../../cache/cache.hpp"
 #include <algorithm>
+#include <unordered_map>
 
 namespace
 {
     std::vector<modules::module*> registered_modules;
+    // Preserve registration order for ticks and UI, index stable IDs for lookups.
+    std::unordered_map<std::string, modules::module*> modules_by_id;
 }
 
 bool modules::register_module(module* entry)
@@ -13,11 +16,7 @@ bool modules::register_module(module* entry)
     if (!entry)
         return false;
 
-    const auto duplicate = std::find_if(registered_modules.begin(), registered_modules.end(), [entry](module* current)
-    {
-        return current && std::string_view(current->get_id()) == entry->get_id();
-    });
-    if (duplicate != registered_modules.end())
+    if (!modules_by_id.emplace(entry->get_id(), entry).second)
     {
         delete entry;
         return false;
@@ -25,12 +24,6 @@ bool modules::register_module(module* entry)
 
     registered_modules.push_back(entry);
     return true;
-}
-
-void modules::register_modules(std::initializer_list<module*> entries)
-{
-    for (module* entry : entries)
-        register_module(entry);
 }
 
 void modules::clear_modules(::cache& cache)
@@ -41,6 +34,7 @@ void modules::clear_modules(::cache& cache)
             stop_module(*current, cache);
         if (current)
             current->on_worker_shutdown(cache);
+        modules_by_id.erase(current->get_id());
         delete current;
     }
     registered_modules.clear();
@@ -50,11 +44,8 @@ const std::vector<modules::module*>& modules::get_modules() { return registered_
 
 modules::module* modules::find_module_by_id(const std::string& id)
 {
-    const auto found = std::find_if(registered_modules.begin(), registered_modules.end(), [&id](module* current)
-    {
-        return current && id == current->get_id();
-    });
-    return found == registered_modules.end() ? nullptr : *found;
+    const auto found = modules_by_id.find(id);
+    return found == modules_by_id.end() ? nullptr : found->second;
 }
 
 int modules::enabled_module_count()

@@ -1,5 +1,7 @@
 # Argon kaynak referansı
 
+> **Tarihsel referans:** Bu belge kaynak davranış araştırmasını kaydeder. Güncel OneStep davranışı özellikle Shield Breaker ve Auto Totem için [modül rehberlerinde](../modules/overview.md) tanımlanır.
+
 OneStep'in Hit Crystal, Triggerbot, Jump Reset, Anchor Macro, Auto Totem ve Shield Breaker modüllerinin bağımsız Java uygulamalarında incelenen referans:
 
 - Depo: [LvStrnggg/Argon](https://github.com/LvStrnggg/Argon)

@@ -8,8 +8,8 @@
 
 namespace gui::config_page::model
 {
-    enum class collection { local, favourites };
-    enum class order { newest, popular, name };
+    enum class collection { local, favourites, community };
+    enum class order { newest, popular, name, created };
 
     inline std::string trim(std::string_view value)
     {
@@ -29,9 +29,10 @@ namespace gui::config_page::model
     }
 
     inline std::vector<const configs::public_config*> filter(const configs::snapshot& library,
-        collection tab, std::string_view query, const std::unordered_set<int>& favourites, order sort)
+        collection tab, std::string_view query, const std::unordered_set<int>& favourites, order sort, bool reverse = false)
     {
         std::vector<const configs::public_config*> result;
+        if (tab == collection::community) return result;
         const auto needle = fold(trim(query));
         for (const auto& entry : library.entries)
         {
@@ -39,7 +40,9 @@ namespace gui::config_page::model
             if (!needle.empty() && fold(entry.name + " " + entry.author_name + " " + entry.description).find(needle) == std::string::npos) continue;
             result.push_back(&entry);
         }
-        std::sort(result.begin(), result.end(), [sort](const auto* a, const auto* b) {
+        std::sort(result.begin(), result.end(), [sort,reverse](const auto* a, const auto* b) {
+            if (reverse) std::swap(a,b);
+            if (sort == order::created && a->created_at != b->created_at) return a->created_at > b->created_at;
             if (sort == order::popular && a->downloads != b->downloads) return a->downloads > b->downloads;
             if (sort == order::name) {
                 const auto first = fold(a->name), second = fold(b->name);

@@ -1,26 +1,34 @@
 # Hibrit Java köprü mimarisi
 
-OneStep, Minecraft Fabric üzerinde performans ve kararlılık için **C++20** ile **gömülü Java 17 bytecode köprülerini** birlikte kullanır. UI, config, fiziksel girdi okuma, izin/odak sınırları ve yaşam döngüsü C++ tarafında kalırken; oyun thread'inde senkronize çalışması gereken etkileşimler Java köprülerinde yürütülür.
+OneStep C++20 native modüllerini oyun thread'inde çalışan gömülü Java 17 bytecode köprüleriyle birleştirir. Native taraf UI, config, giriş/odak ve modül yaşam döngüsünü yönetir. Oyun çağrıları için köprüler hedefe özel JNI binding'leri kullanır.
 
 ## Altı ana oyun köprüsü
 
-| Köprü (`src/bridge/`) | Sorumluluk | Kapsam |
-| --- | --- | --- |
-| `GameBridge.java` | Hareket/oturum ve temel oyun durumu | Yalnız 1.21.11 (`native_fallback` diğerlerinde) |
-| `ClientBridge.java` | Inv Walk giriş/paket sıralaması ve client I/O | Yalnız 1.21.11 |
-| `InventoryBridge.java` | Auto Armor, Chest Stealer, Elytra Swapper, Pot Refill, Mouse Tweaks | Yalnız 1.21.11 |
-| `ItemBridge.java` | Auto Tool ve Fast Exp eşya/hotbar işlemleri | Yalnız 1.21.11 |
-| `UtilityBridge.java` | Fast Place, Sprint ve Full Bright yardımcıları | Yalnız 1.21.11 |
-| `WorldBridge.java` | Bridge Assist (1), Pearl Macro (2), Hit Crystal (3), Triggerbot (4), Jump Reset (5), Anchor Macro (6), Auto Totem (7), Crystal Aura (8), Shield Breaker (9) | Özellik 1–2: yalnız 1.21.11; Özellik 3–9: tüm 7 hedef |
+| Kaynak | Sorumluluk |
+| --- | --- |
+| `GameBridge.java` | Temel oyun durumu ve hareket snapshot'ları |
+| `ClientBridge.java` | Client I/O, Inv Walk ve hareket/giriş sahipliği |
+| `InventoryBridge.java` | Envanter ve hotbar yardımcıları |
+| `ItemBridge.java` | Auto Tool ve Fast Exp |
+| `UtilityBridge.java` | Fast Place, Sprint, Full Bright ve utility I/O |
+| `WorldBridge.java` | Bridge Assist, Pearl Macro ve combat işlemleri; Strafe tick akışı ve Mace Swap/Auto Pre Hit koordinasyonu |
+
+Temel 1.21.11 I/O yolları diğer hedeflerde modüle göre native fallback kullanır. WorldBridge'in Hit Crystal (3), Triggerbot (4), Jump Reset (5), Anchor Macro (6), Auto Totem (7), Crystal Aura (8), Shield Breaker (9) ve Strafe (10) özellikleri yedi sürüm profiline bağlanır. Pearl Macro ve Strafe ayrı yaşam döngüsü akışları kullanır. Tam hedef kapsamı [sürüm rehberinde](../targets/supported-versions.md) belirtilmiştir.
 
 ## Bytecode dönüştürücüleri (JVMTI / ASM)
 
-- `AnchorTransformer.java`: Client tick ve eşya kullanımı HEAD kancaları (Anchor Macro Legit, Auto Totem). Tüm 7 hedefi destekler.
-- `NameProtectTransformer.java`: Vanilla `Font` çizim/ölçüm giriş noktaları. Tüm 7 hedefi destekler.
-- `SkyTransformer.java`: `FogRenderer` sis rengi entegrasyonu (`1.21.11` ve `26.1.x`).
-- `ViewModelTransformer.java`: `ItemInHandRenderer` el transform kancası. Tüm 7 hedefi destekler.
+- `AnchorEvents.java` / `AnchorTransformer.java`: client tick ve item-use event relay'i.
+- `NameProtectBridge.java` / `NameProtectTransformer.java`: vanilla font çizimi ve ölçümünde takma ad filtresi.
+- `OptimizerBridge.java` / `OptimizerTransformer.java`: görsel performans ve overlay tercihleri.
+- `XrayBridge.java` / `XrayTransformer.java`: Xray render bağlantıları.
 
-## Sözleşme ve doğrulama
+Bu dört dönüştürücü ve altı oyun köprüsü `assets.rc` ile DLL içine alınır. Sky ve ViewModel köprüleri mevcut kaynak ve resource paketinden kaldırılmıştır.
 
-- `scripts/Check-GameBridgeContracts.py` altı köprüdeki **78 JNI/Java sözleşmesini** derlenmiş `.class` dosyalarına karşı doğrular.
-- Grup bazlı ayrıntılı geçiş kuralları ve köprü onarım kaydı için [Hibrit Köprü Grupları ve Onarım Kaydı](hybrid-bridge-groups.md) belgesine bak.
+## Yaşam döngüsü ve derleme
+
+- Oyun thread'inde yürütme, dünya/oyuncu/slot kimliği ve modül config nesli, işlem geçerliliğini sınırlar.
+- Bridge kaynakları değiştiğinde ilgili Build betiği gömülü .class dosyalarını yeniler.
+- `scripts/Check-GameBridgeContracts.py` derlenmiş Java sınıflarıyla native çağrı sözleşmelerini kontrol eder.
+- `scripts/Test-HybridBridge.py` kaynak ve gömülü sınıf fixture'larını çalıştırır.
+
+Geçiş ayrıntıları ve geçmiş hatalar [hibrit köprü grupları arşivinde](hybrid-bridge-groups.md), güncel modül ayrıntıları [modül rehberlerinde](../modules/overview.md) yer alır.

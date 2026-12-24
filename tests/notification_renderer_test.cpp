@@ -25,19 +25,24 @@ int main()
         ImGui::Render();
         return ImGui::GetDrawData();
     };
+    auto has_color = [](const ImDrawData* data, ImVec4 color) {
+        const auto expected = ImGui::ColorConvertFloat4ToU32(color);
+        for (int list = 0; list < data->CmdListsCount; ++list)
+            for (const auto& vertex : data->CmdLists[list]->VtxBuffer)
+                if (vertex.col == expected) return true;
+        return false;
+    };
+    assert(has_color(render(), ImVec4(.18f, .92f, .48f, 1.f)));
+    snapshot.entries[0].type = services::notifications::kind::module_off;
+    assert(has_color(render(), ImVec4(.98f, .28f, .36f, 1.f)));
+    snapshot.entries[0].type = services::notifications::kind::info;
     for (int theme = 0; theme < gui::theme::count; ++theme)
     {
         const auto accent = gui::theme::sample(theme, 0);
         style.accent = ImVec4(accent.r, accent.g, accent.b, 1);
-        style.secondary = style.accent;
         const auto* data = render();
         assert(data && data->TotalVtxCount > 0);
-        const auto expected = ImGui::ColorConvertFloat4ToU32(style.accent);
-        bool themed = false;
-        for (int list = 0; list < data->CmdListsCount; ++list)
-            for (const auto& vertex : data->CmdLists[list]->VtxBuffer)
-                if (vertex.col == expected) themed = true;
-        assert(themed); // Existing live-theme accent actually reaches the draw vertices.
+        assert(has_color(data, style.accent));
     }
     for (int position = 0; position < 4; ++position)
     {

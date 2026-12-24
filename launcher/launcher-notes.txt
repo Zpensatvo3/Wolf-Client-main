@@ -1,0 +1,3 @@
+• Browse client and launcher updates in separate tabs.
+• Expand an older release to read its changes.
+• Signed updates now carry previous release notes, even if you skipped a version.

@@ -45,16 +45,20 @@ public final class ClientBridgeTest {
         c.field_1724.field_54156=c.field_1724.field_3913.field_54155;
         c.field_1724.sprinting=c.field_1724.lastSentSprint=true;
         c.field_1724.field_3935=7;
-        check(b.prepareWalkAction(2,0),"original inventory click may proceed after local input is stopped");
-        c.field_1724.field_3944.events.add("click");
-        check(c.field_1724.field_3944.events.equals(java.util.List.of("sprint:false","input:false","click")),
-            "sprint and actual neutral input reach the connection before the click");
+        check(!b.prepareWalkAction(2,0),"moving/sprinting click waits 1 tick so Grim MultiActionsC does not fire");
         check(!c.field_1690.field_1894.pressed && c.field_1724.field_3913.field_54155==class_10185.field_54098 &&
-            c.field_1724.field_3913.field_55868==class_241.field_1340 && c.field_1724.field_54156==class_10185.field_54098 &&
-            !c.field_1724.lastSentSprint && c.field_1724.field_3935==0,"local input, vector and vanilla sent-state caches agree");
+            c.field_1724.field_3913.field_55868==class_241.field_1340 &&
+            !c.field_1724.sprinting && c.field_1724.field_3935==0,"local input, sprint and timer cleared cleanly");
         check(b.applyWalk(b.captureWalk(),forward()) && !c.field_1690.field_1894.pressed,"render cannot restart movement during the action pause");
+        c.field_1724.field_54156=class_10185.field_54098;
+        check(!b.prepareWalkAction(5,0),"still blocked in the same tick until ClientPlayerEntity.tick flushes stop");
+        ++c.field_1724.field_6012;
+        check(b.prepareWalkAction(5,0) && b.prepareWalkAction(2,0),"clean click proceeds once tick finishes stopping");
+        c.field_1724.field_3944.events.add("click");
+        check(c.field_1724.field_3944.events.equals(java.util.List.of("click")),
+            "no out-of-tick entity-action or duplicate player-input packets precede the click");
         int sent=c.field_1724.field_3944.inputPackets;
-        check(b.prepareWalkAction(2,0) && c.field_1724.field_3944.inputPackets==sent,"raw and legacy mouse events do not send duplicate input");
+        check(b.prepareWalkAction(2,0) && c.field_1724.field_3944.inputPackets==sent,"raw and legacy mouse events do not send extra input packets");
         var pause=ClientBridge.class.getDeclaredField("walkActionPauseUntil");pause.setAccessible(true);pause.setLong(b,0);
         check(b.applyWalk(b.captureWalk(),forward()) && c.field_1690.field_1894.pressed,"held physical movement can resume after the pause");
         org.lwjgl.glfw.GLFW.scans[87]=17;
@@ -71,11 +75,11 @@ public final class ClientBridgeTest {
         c.field_1724.sprinting = c.field_1724.lastSentSprint = true;
         c.field_1724.field_3944.events.clear();
         check(swapBridge.prepareWalkAction(4, 0), "gameplay swap stop works with closed inventory and unprepared Inv Walk");
-        check(!c.field_1690.field_1894.pressed && !c.field_1724.sprinting && !c.field_1724.lastSentSprint &&
+        check(!c.field_1690.field_1894.pressed && !c.field_1724.sprinting &&
             c.field_1724.field_3913.field_54155 == class_10185.field_54098 &&
             c.field_1724.field_3913.field_55868 == class_241.field_1340 &&
-            c.field_1724.field_3944.events.equals(java.util.List.of("sprint:false", "input:false")),
-            "gameplay swap stop clears keys, sprint, input vector/flags and sends neutral packets");
+            c.field_1724.field_3944.events.isEmpty(),
+            "gameplay swap stop clears local keys, sprint and input vector without out-of-tick packets");
         check(release(swapBridge, true, true) && c.field_1690.field_1894.pressed, "gameplay swap stop restores held key on release");
         c.field_1690.field_1894.pressed = false; c.field_1755 = new class_490();
         b.applyWalk(b.captureWalk(), forward());
@@ -152,9 +156,11 @@ public final class ClientBridgeTest {
         check(failed && isolated.captureGlow() != null, "walk binding failure isolated from glow");
         c=setup();b=bridge();b.applyWalk(b.captureWalk(),forward());
         c.field_1724.field_3913.field_54155.forward=true;c.field_1724.field_3944.failAfterSend=true;
-        boolean sendFailed=false;try {b.prepareWalkAction(2,0);} catch(ReflectiveOperationException expected) {sendFailed=true;}
-        check(sendFailed && !b.prepareWalkAction(2,0) && c.field_1724.field_3944.inputPackets==1 && !c.field_1690.field_1894.pressed,
-            "partially sent input never replays an inventory action");
+        check(!b.prepareWalkAction(2,0) && c.field_1724.field_3944.inputPackets==0 && !c.field_1690.field_1894.pressed,
+            "local walk stop never invokes network send on inventory input");
+        ++c.field_1724.field_6012;
+        check(b.prepareWalkAction(2,0) && c.field_1724.field_3944.inputPackets==0,
+            "subsequent tick allows click with zero extra network sends");
         System.out.println("PASS client bridge: " + checks + " checks (" + args[0] + ")");
     }
 }

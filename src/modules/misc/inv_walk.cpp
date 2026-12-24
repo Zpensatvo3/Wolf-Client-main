@@ -151,8 +151,40 @@ void modules::inv_walk::update_key(unsigned index, const maps::KeyBinding& key, 
     platform::jni_context::clear_exception(); // Keep ownership if the write failed; retry cleanup.
 }
 
+void modules::inv_walk::clear_pending_input()
+{
+    std::lock_guard lock(pending_mutex_);
+    pending_input_ = {};
+}
+
+void modules::inv_walk::flush_pending_input()
+{
+    deferred_input copy;
+    {
+        std::lock_guard lock(pending_mutex_);
+        if (!pending_input_.active) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - pending_input_.armed_at > std::chrono::milliseconds(300))
+        {
+            pending_input_ = {};
+            return;
+        }
+        if (!services::game::client_bridge::prepare_walk_action(5, 0))
+            return;
+        copy = pending_input_;
+        pending_input_ = {};
+    }
+    if (copy.window && IsWindow(copy.window))
+    {
+        PostMessageA(copy.window, copy.down_msg, copy.down_wparam, copy.down_lparam);
+        if (copy.has_up)
+            PostMessageA(copy.window, copy.up_msg, copy.up_wparam, copy.up_lparam);
+    }
+}
+
 void modules::inv_walk::cancel_on_client_thread()
 {
+    clear_pending_input();
     std::lock_guard lock(runtime_mutex);
     reset_requested.store(true);
     if (!platform::jni_context::bind_current_thread()) return;
@@ -164,18 +196,40 @@ void modules::inv_walk::cancel_on_client_thread()
 
 bool modules::inv_walk::gate_inventory_input(UINT message, WPARAM key, LPARAM data)
 {
-    if (!enabled || gui::draw || gui::loader_visible || gui::should_unload) return false;
+    if (!enabled || gui::draw || gui::loader_visible || gui::should_unload) { clear_pending_input(); return false; }
+    {
+        std::lock_guard lock(pending_mutex_);
+        if (pending_input_.active)
+        {
+            const bool is_up = message == WM_LBUTTONUP || message == WM_RBUTTONUP ||
+                message == WM_MBUTTONUP || message == WM_XBUTTONUP;
+            if (is_up)
+            {
+                pending_input_.has_up = true;
+                pending_input_.up_msg = message;
+                pending_input_.up_wparam = key;
+                pending_input_.up_lparam = data;
+                return true;
+            }
+        }
+    }
     int kind=2,code=0;
+    bool replayable_click = false;
+    bool replayable_key = false;
     switch(message) {
     case WM_KEYDOWN: case WM_SYSKEYDOWN: {
         const unsigned scan = static_cast<unsigned>((data >> 16) & 0x1ff);
         if (platform::keys::from_message(static_cast<int>(key), scan) == gui::menu_key ||
             key==VK_END || key==VK_LWIN || key==VK_RWIN || key==VK_MENU ||
             (message==WM_SYSKEYDOWN && key==VK_F4)) return false;
-        kind=0;code=static_cast<int>(scan);break;
+        kind=0;code=static_cast<int>(scan);
+        replayable_key = (key != VK_ESCAPE) && ((data & (1LL << 30)) == 0);
+        break;
     }
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_XBUTTONDOWN:
     case WM_LBUTTONDBLCLK: case WM_RBUTTONDBLCLK: case WM_MBUTTONDBLCLK: case WM_XBUTTONDBLCLK:
+        replayable_click = true;
+        break;
     case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: break;
     case WM_INPUT: {
         RAWINPUT raw{};UINT size=sizeof(raw);
@@ -187,7 +241,19 @@ bool modules::inv_walk::gate_inventory_input(UINT message, WPARAM key, LPARAM da
     }
     default: return false;
     }
-    return !services::game::client_bridge::prepare_walk_action(kind,code);
+    if (services::game::client_bridge::prepare_walk_action(kind, code)) return false;
+    if (replayable_click || replayable_key)
+    {
+        std::lock_guard lock(pending_mutex_);
+        pending_input_ = {};
+        pending_input_.active = true;
+        pending_input_.window = gui::get_window();
+        pending_input_.down_msg = message;
+        pending_input_.down_wparam = key;
+        pending_input_.down_lparam = data;
+        pending_input_.armed_at = std::chrono::steady_clock::now();
+    }
+    return true;
 }
 
 void modules::inv_walk::render_overlay()
@@ -206,17 +272,18 @@ void modules::inv_walk::render_overlay()
         state.enabled = enabled;
         state.focused = window && GetForegroundWindow() == window;
         state.client_blocked = gui::draw || gui::loader_visible || gui::should_unload || services::game::client_bridge::is_inventory_busy();
-        if (!state.enabled || !state.focused || state.client_blocked) { release_owned(false); services::game::client_bridge::release_walk(false); return; }
+        if (!state.enabled || !state.focused || state.client_blocked) { clear_pending_input(); release_owned(false); services::game::client_bridge::release_walk(false); return; }
         namespace bridge = services::game::client_bridge;
         bridge::walk_snapshot observed;
         const auto backend = bridge::capture_walk(observed);
         if (backend != services::game::hybrid::result::native_fallback) {
-            if (backend != services::game::hybrid::result::ready) { bridge::release_walk(false); return; }
+            if (backend != services::game::hybrid::result::ready) { clear_pending_input(); bridge::release_walk(false); return; }
             state.live = observed.alive; state.typing = observed.typing;
             state.screen = static_cast<inv_walk_engine::screen_kind>(observed.screen);
             const auto config = settings_.read();
             const auto mode = inv_walk_engine::choose_mode(config, state);
-            if (mode != inv_walk_engine::mode::inventory) { bridge::release_walk(mode == inv_walk_engine::mode::vanilla); return; }
+            if (mode != inv_walk_engine::mode::inventory) { clear_pending_input(); bridge::release_walk(mode == inv_walk_engine::mode::vanilla); return; }
+            flush_pending_input();
             if (!bridge::apply_walk(observed, inv_walk_engine::desired_keys(config, observed.physical))) bridge::release_walk(false);
             return;
         }

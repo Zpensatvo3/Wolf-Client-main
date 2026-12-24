@@ -22,13 +22,13 @@ def method(signature):
     return source[start:end]
 
 
-actions = source[source.index("            triggerAttack.invoke(m, p, e);"):]
-actions = actions[:actions.index("            if (clickSimulation)")]
+actions = method("private void triggerStrike(").split("{", 1)[1].rsplit("}", 1)[0]
 fixture = r'''
 import java.lang.reflect.*;
 public final class TriggerLifecycleTest {
     boolean triggerActive, fail;
     Object triggerPlayer, triggerWorld, triggerManager, triggerTarget, triggerInv;
+    int preHitOrigin=-1;
     int triggerSlot, triggerPreparedSlot, triggerPreparationTicks, triggerLastTicks;
     float triggerLastCooldown;
     long triggerCritical, triggerReady;

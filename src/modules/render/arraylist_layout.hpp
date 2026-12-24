@@ -22,6 +22,7 @@ namespace modules::arraylist_layout
         float row_gap = 0.0f;
         float keybind_font_size = 0.0f;
 
+        bool operator==(const geometry&) const = default;
         float line_height() const { return font_size + padding_y * 2.0f; }
     };
 
@@ -33,6 +34,7 @@ namespace modules::arraylist_layout
         float visibility = 0.0f;
         float text_width = 0.0f;
         float keybind_width = 0.0f;
+        bool operator==(const row&) const = default;
     };
 
     struct result
@@ -116,6 +118,25 @@ namespace modules::arraylist_layout
 
         return output;
     }
+
+    // Input order breaks ties in the stable sort. Keep it separate from draw order.
+    struct layout_cache
+    {
+        std::vector<row> input, sorted;
+        geometry metrics{};
+        result layout{};
+
+        bool update(const std::vector<row>& rows, const geometry& next)
+        {
+            if (metrics == next && input == rows) return false;
+            input = rows;
+            metrics = next;
+            sorted = rows;
+            sort_rows(sorted, metrics);
+            layout = build(sorted, metrics);
+            return true;
+        }
+    };
 
     // Keeps the whole block on screen while leaving an in-bounds anchor untouched.
     // Very small screens settle for a non-negative margin instead of looping.

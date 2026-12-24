@@ -1,0 +1,7 @@
+OneStep Launcher 1.2.0 for Windows x64 and Java 21+
+
+Download OneStepLauncher.jar once and continue opening the same file. It checks signed launcher updates in the background. Choose Restart to update or reopen the launcher to use a verified new version.
+
+Versions now shows the OneStep client release, Minecraft compatibility and launcher version separately. OneStep v0.1.0 supports Fabric 1.21.11.
+
+Users of Launcher 1.1.0 or earlier need to download this JAR once.

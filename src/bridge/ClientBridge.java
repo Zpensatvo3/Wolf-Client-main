@@ -22,11 +22,11 @@ public final class ClientBridge {
     private Class<?> handled, inventory, creative, text, parent, recipe, players;
     private Method entities, localGlow, flag, setGlow, setFlag;
     private Method isSprinting, setSprinting;
-    private Field sprintKey, sprintTimer;
-    private Field walkInput, walkFlags, walkVector, walkLastSent, walkNetwork;
-    private Method walkSend, walkSendSprint, walkKeyScan;
-    private java.lang.reflect.Constructor<?> walkInputPacket;
+    private Field sprintKey, sprintTimer, keyPressedField;
+    private Field walkInput, walkFlags, walkVector, walkLastSent, walkAge;
+    private Method walkKeyScan;
     private Object walkEmptyInput, walkZeroVector;
+    private int walkPendingStopAge = -1;
     private boolean walkActionsPrepared, walkActionFailed;
     private long walkActionPauseUntil;
     private static volatile boolean inventoryBusy = false;
@@ -102,6 +102,7 @@ public final class ClientBridge {
             flag = method(entity, "method_5795", boolean.class, int.class);
             setFlag = method(entity, "method_5729", void.class, int.class, boolean.class);
             try { sprintKey = field(opts, "field_1867", binding, false); } catch (Throwable ignored) {}
+            try { keyPressedField = field(binding, "field_1653", boolean.class, false); } catch (Throwable ignored) {}
             sprintTimer = field(playerType, "field_3935", int.class, false);
         } else {
             players = load("class_1657"); Class<?> entity = load("class_1297");
@@ -111,21 +112,32 @@ public final class ClientBridge {
         }
         prepared[feature] = true;
     }
+    private void clearSprintState(Object p, Object opts) throws ReflectiveOperationException {
+        if (p != null) {
+            if (isSprinting != null && (boolean) isSprinting.invoke(p)) setSprinting.invoke(p, false);
+            if (flag != null && (boolean) flag.invoke(p, 3)) setFlag.invoke(p, 3, false);
+            if (sprintTimer != null) sprintTimer.setInt(p, 0);
+        }
+        if (sprintKey != null && opts != null) {
+            Object sk = sprintKey.get(opts);
+            if (sk != null) {
+                // Directly clear field_1653 so vanilla StickyKeyBinding (Toggle Sprint) cannot ignore setPressed(false).
+                if (keyPressedField != null) keyPressedField.setBoolean(sk, false);
+                if ((boolean) pressed.invoke(sk)) setPressed.invoke(sk, false);
+            }
+        }
+    }
     private void prepareWalkActions() throws ReflectiveOperationException {
         if (walkActionsPrepared) return;
         Class<?> input = load("class_744"), flags = load("class_10185"), vector = load("class_241");
-        Class<?> network = load("class_634"), packet = load("class_2596");
         walkInput = field(playerType,"field_3913",input,false);
         walkFlags = field(input,"field_54155",flags,false);
         walkVector = field(input,"field_55868",vector,false);
         walkLastSent = field(playerType,"field_54156",flags,false);
-        walkNetwork = field(playerType,"field_3944",network,false);
+        walkAge = field(load("class_1297"),"field_6012",int.class,false);
         walkEmptyInput = field(flags,"field_54098",flags,true).get(null);
         walkZeroVector = field(vector,"field_1340",vector,true).get(null);
-        walkSend = method(network,"method_52787",void.class,packet);
-        walkSendSprint = method(playerType,"method_46742",void.class);
-        walkInputPacket = load("class_2851").getDeclaredConstructor(flags);
-        if (!walkInputPacket.trySetAccessible() || walkEmptyInput == null || walkZeroVector == null)
+        if (walkEmptyInput == null || walkZeroVector == null)
             throw new IllegalStateException("Inventory Walk action bindings");
         walkKeyScan = Class.forName("org.lwjgl.glfw.GLFW",false,loader).getMethod("glfwGetKeyScancode",int.class);
         walkActionsPrepared = true;
@@ -155,10 +167,14 @@ public final class ClientBridge {
             int scan=d[0]==0?(int)walkKeyScan.invoke(null,d[1]):d[0]==1?d[1]:-1;
             if(scan>=0 && scan==value) return true;
         }
-        Object input=walkInput.get(p),network=walkNetwork.get(p);
-        if(input==null || network==null || !(boolean)alive.invoke(p)) return false;
-        boolean changed=!walkEmptyInput.equals(walkFlags.get(input)) || !walkEmptyInput.equals(walkLastSent.get(p));
-        walkActionPauseUntil=System.nanoTime()+200_000_000L;
+        Object input=walkInput.get(p);
+        if(input==null || !(boolean)alive.invoke(p)) return false;
+        boolean dirty=!walkEmptyInput.equals(walkFlags.get(input))
+            || !walkEmptyInput.equals(walkLastSent.get(p))
+            || (isSprinting != null && (boolean)isSprinting.invoke(p))
+            || (flag != null && (boolean)flag.invoke(p,3));
+        int age=walkAge.getInt(p);
+        if(kind!=5) walkActionPauseUntil=System.nanoTime()+250_000_000L;
         for(int i=0;i<keyFields.length;i++) {
             Object key=keyFields[i].get(opts);
             if(key!=null && ((boolean)pressed.invoke(key) || walkOwners[i]!=null) && walkActionOwners[i]==null)
@@ -166,18 +182,18 @@ public final class ClientBridge {
             if(key!=null) setPressed.invoke(key,false);
             walkOwners[i]=null;
         }
-        if(sprintKey!=null) setPressed.invoke(sprintKey.get(opts),false);
-        if(sprintTimer!=null) sprintTimer.setInt(p,0);
-        setSprinting.invoke(p,false);
+        clearSprintState(p, opts);
         walkFlags.set(input,walkEmptyInput);walkVector.set(input,walkZeroVector);
-        // This is the actual stopped local input, sent before the click/close on the same connection.
-        // Vanilla's sprint sender also updates its own last-sent sprint tracking.
-        walkSendSprint.invoke(p);
-        if(changed) {
-            walkSend.invoke(network,walkInputPacket.newInstance(walkEmptyInput));
-            walkLastSent.set(p,walkEmptyInput);
+        if(!(client()==c && player.get(c)==p && world.get(c)==w && screen.get(c)==s && options.get(c)==opts)) return false;
+        // Let vanilla tick flush STOP_SPRINTING + neutral PLAYER_INPUT before any CLICK_WINDOW (MultiActionsC / Post / BadPacketsZ).
+        if(kind==4 || (kind==0 && value==1)) {
+            if(dirty) walkPendingStopAge=age;
+            return true;
         }
-        return client()==c && player.get(c)==p && world.get(c)==w && screen.get(c)==s && options.get(c)==opts;
+        if(dirty) { walkPendingStopAge=age; return false; }
+        if(walkPendingStopAge!=-1 && age==walkPendingStopAge) return false;
+        walkPendingStopAge=-1;
+        return true;
     }
     private Object client() throws ReflectiveOperationException {
         if (stopped) return null;
@@ -283,27 +299,7 @@ public final class ClientBridge {
         for (int i = 0; i < 6; ++i) if (keys[i] != ((Object[]) packet[5])[i] || inputs[i] != ((Object[]) packet[6])[i]) return false;
         Object c = client();
         Object p = now[1];
-        if (p != null) {
-            try {
-                if (isSprinting != null && (boolean) isSprinting.invoke(p)) {
-                    setSprinting.invoke(p, false);
-                }
-                if (flag != null && (boolean) flag.invoke(p, 3)) {
-                    setFlag.invoke(p, 3, false);
-                }
-            } catch (Throwable ignored) {}
-        }
-        if (sprintKey != null && now[4] != null) {
-            try {
-                Object sk = sprintKey.get(now[4]);
-                if (sk != null && (boolean) pressed.invoke(sk)) {
-                    setPressed.invoke(sk, false);
-                }
-            } catch (Throwable ignored) {}
-        }
-        if (sprintTimer != null && p != null) {
-            try { sprintTimer.setInt(p, 0); } catch (Throwable ignored) {}
-        }
+        try { clearSprintState(p, now[4]); } catch (Throwable ignored) {}
         boolean mouseInteracting = false;
         if (data[3] == 1 || data[3] == 2) {
             try {

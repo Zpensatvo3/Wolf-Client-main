@@ -621,6 +621,7 @@
     <ClInclude Include="src\ui\config_page.hpp" />
     <ClInclude Include="src\ui\friends_page.hpp" />
     <ClInclude Include="src\ui\workspace_style.hpp" />
+    <ClInclude Include="src\ui\panel_motion.hpp" />
     <ClInclude Include="src\ui\themes_page.hpp" />
     <ClInclude Include="src\ui\keybinds_page.hpp" />
     <ClInclude Include="src\ui\keybinds_model.hpp" />
@@ -654,8 +655,6 @@
     <ClInclude Include="src\ui\keyboard_layout.hpp" />
     <ClInclude Include="src\ui\block_picker.hpp" />
     <ClInclude Include="src\ui\item_icon.hpp" />
-    <None Include="assets\icons\spotify-2015-seeklogo.png" />
-    <None Include="assets\icons\spotify.svg" />
     <ClInclude Include="src\sdk\minecraft\common\*.hpp" />
     <None Include="src\sdk\minecraft\common\manifest.json" />
     <ClInclude Include="src\platform\jni\jvm_session.hpp" />

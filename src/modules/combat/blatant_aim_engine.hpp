@@ -4,12 +4,14 @@
 #include <string>
 
 #include "../../cache/cache.hpp"
-#include "blatant_aim_config.hpp"
+#include "blatant_aim_math.hpp"
 
 namespace blatant_aim_engine
 {
 	struct runtime
 	{
+		adaptive_track adaptive{};
+		mouse_motion mouse{};
 		bool active = false;
 		bool left_button_was_down = false;
 		int locked_target_id = -1;

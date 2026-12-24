@@ -1,0 +1,57 @@
+plugins { id 'java' }
+repositories { mavenCentral() }
+dependencies {
+    ['base','graphics','controls','swing'].each {
+        implementation "org.openjfx:javafx-${it}:21.0.6:win@jar"
+    }
+}
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+processResources {
+    from('launcher-notes.txt')
+    from('../assets/fonts') { include 'Inter-*.ttf', 'OFL-Inter.txt' }
+    from('../assets/icons') { include 'LICENSE-Bootstrap-Icons.txt' }
+    if (project.hasProperty('publicKey')) from(project.property('publicKey')) { rename { 'release.der' } }
+    inputs.property('feed', project.findProperty('feed') ?: '')
+    doLast {
+        def feed = project.findProperty('feed') ?: ''
+        if (feed && (!feed.startsWith('https://') || !feed.endsWith('/') || !file("$destinationDir/release.der").isFile()))
+            throw new GradleException('HTTPS feed and Ed25519 public key required')
+        file("$destinationDir/feed.txt").text = feed
+    }
+}
+jar {
+    archiveFileName = 'OneStepLauncher.jar'
+    if (!project.hasProperty('feed')) from('build/preview-feed') {
+        into 'feed'
+        include '*/latest.bin', '*/*.dll'
+    }
+    doFirst {
+        if (project.hasProperty('feed') && !project.property('feed')) throw new GradleException('Empty feed')
+        if (!project.hasProperty('feed') && !file('build/preview-feed/1.21.11/latest.bin').isFile())
+            throw new GradleException('Build preview using Build-Preview.ps1')
+        if (!project.hasProperty('publicKey') || !file(project.property('publicKey')).isFile())
+            throw new GradleException('Supply -PpublicKey or use Build-Preview.ps1')
+    }
+    manifest { attributes 'Main-Class': 'one.Main', 'Multi-Release':'true' }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from { configurations.runtimeClasspath.collect { zipTree(it) } }
+    exclude 'module-info.class','META-INF/*.SF','META-INF/*.RSA','META-INF/*.DSA'
+}
+tasks.register('verifyUpdates', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'one.UpdateTest'
+    enableAssertions = true
+}
+check.dependsOn verifyUpdates
+
+tasks.register('verifyLauncher', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'one.SelfUpdateTest'
+    enableAssertions = true
+}
+check.dependsOn verifyLauncher

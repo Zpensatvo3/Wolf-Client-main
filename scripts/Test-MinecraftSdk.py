@@ -21,7 +21,6 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGETS = {"26.1": 26100, "26.1.1": 26101, "26.1.2": 26102}
 HEADERS = {p.relative_to(ROOT).as_posix(): "maps" for p in (ROOT / "src/sdk/minecraft/common").glob("*.hpp")}
 HEADERS.update({"src/modules/visual/chams_model.hpp": "chams_model",
-                "src/modules/visual/sky_bindings.hpp": "sky_bindings",
                 "src/modules/vape/game_bindings.hpp": "vape_bindings"})
 
 
@@ -100,7 +99,7 @@ def compile_contracts(compiler, target_id=26100):
         work = Path(directory)
         probe = work / "probe.cpp"
         includes = '\n'.join('#include "' + (ROOT / path).as_posix() + '"' for path in (
-            "src/mappings.hpp", "src/modules/visual/chams_model.hpp", "src/modules/visual/sky_bindings.hpp", "src/modules/vape/game_bindings.hpp"))
+            "src/mappings.hpp", "src/modules/visual/chams_model.hpp", "src/modules/vape/game_bindings.hpp"))
         probe.write_text(includes + "\n", encoding="utf-8")
         common = [compiler, "-std=c++20", "-pthread", f"-DONESTEP_MINECRAFT_VERSION={target_id}",
                   "-I", str(ROOT / "include/jni"), "-I", str(ROOT / "include/jni/linux")]
@@ -143,8 +142,6 @@ RAW_OWNERS = {
     "src/modules/visual/player_esp.cpp": {"num_cls": "java/lang/Number"},
     "src/modules/visual/full_bright.cpp": {"double_class": "java/lang/Double"},
     "src/modules/client/nameprotect.cpp": {"klass": "java/lang/Class", "bridge": "net/onestep/privacy/NameProtectBridge", "transformer": "net/onestep/privacy/NameProtectTransformer"},
-    "src/modules/visual/sky_panorama.cpp": {"loader_class": "java/lang/ClassLoader", "fog_bridge": "net/onestep/visual/SkyFogBridge",
-        "transformer": "net/onestep/visual/SkyTransformer", "class_type": "java/lang/Class", "loader_type": "java/net/URLClassLoader", "bridge": "net/onestep/visual/SkyBridge"},
 }
 
 
@@ -199,14 +196,11 @@ def raw_contracts(compiler, records, target_id=26100):
             name, descriptor = literal(args[1]), literal(args[2])
             raw.append(["method" if "Method" in call[1] else "field", label + ":" + name, owner, name, descriptor,
                         "1" if "Static" in call[1] else "0"])
-        # Native class-loader lookups are also checked, including the font/fog hooks.
+        # Native class-loader lookups are also checked, including the font hooks.
         for expression in re.findall(r'ONESTEP_MC_NAME\("(net[/.]minecraft[/.]class_\d+)"\)', pre):
             raw.append(["class", relative + ":" + expression, symbols[expression].replace(".", "/")])
-        registrations = re.findall(r'const_cast<char\*>\("([^"]+)"\)\s*,\s*const_cast<char\*>\("([^"]+)"\)\s*,\s*reinterpret_cast<void\*>\(&runtime::\w+\)', pre)
-        if "->RegisterNatives(" in pre and (relative != "src/modules/visual/sky_panorama.cpp" or len(registrations) != 2):
+        if "->RegisterNatives(" in pre:
             raise ValueError("Unreviewed native registration table: " + relative)
-        for name, descriptor in registrations:
-            raw.append(["method", relative + ":RegisterNatives:" + name, RAW_OWNERS[relative]["bridge"], name, descriptor, "1"])
     if found_files != set(RAW_OWNERS): raise ValueError("Raw JNI source inventory changed")
     return raw
 
@@ -232,7 +226,7 @@ class Universe:
         if name not in self.cache:
             value = next((info for archive in self.archives if (info := archive.get(name))), None)
             if value is None:
-                for root in (ROOT / "assets/nameprotect", ROOT / "assets/skybridge"):
+                for root in (ROOT / "assets/nameprotect",):
                     resource = root / (name + ".class")
                     if resource.is_file(): value = read_class(resource.read_bytes()); break
             if value is None:

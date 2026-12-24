@@ -6,11 +6,11 @@ namespace module_settings
     struct crystal_aura
     {
         int target_mode = 0;
-        int switch_delay_ms = 60;
+        int switch_delay_ms = 0;
         int confirm_timeout_ms = 1200;
         bool place_enabled = true, break_enabled = true, auto_switch = true, restore_slot = true;
         bool support = true, damage_check = true;
-        int place_delay_ms = 100, break_delay_ms = 100;
+        int place_delay_ms = 0, break_delay_ms = 0;
         float target_range = 6.f, place_range = 4.5f, break_range = 3.f;
         float min_damage = 2.f, max_self_damage = 12.f;
         bool operator==(const crystal_aura&) const = default;
@@ -51,7 +51,7 @@ namespace module_settings
                 d::number("min_damage", {"Minimum Target Damage"}, &crystal_aura::min_damage, 0.f, 36.f, "%.1f"),
                 d::number("max_self_damage", {"Maximum Self Damage"}, &crystal_aura::max_self_damage, 0.f, 36.f, "%.1f")
                     .when([](const crystal_aura& s) { return s.damage_check; }),
-                d::integer("switch_delay_ms", {"Slot Switch Delay"}, &crystal_aura::switch_delay_ms, 50, 300, "%d ms")
+                d::integer("switch_delay_ms", {"Slot Switch Delay"}, &crystal_aura::switch_delay_ms, 0, 300, "%d ms")
                     .tip("Delay after switching hotbar slots before interacting."),
                 d::integer("confirm_timeout_ms", {"Result Timeout"}, &crystal_aura::confirm_timeout_ms, 500, 3000, "%d ms")
                     .tip("Maximum wait time for server placement/break confirmation.")

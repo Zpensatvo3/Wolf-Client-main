@@ -12,24 +12,20 @@ namespace
     bool loaded = false;
     void normalize(gui::ui_state::preferences& value)
     {
-        if (!std::isfinite(value.window_position.x)) value.window_position.x = 0.0f;
-        if (!std::isfinite(value.window_position.y)) value.window_position.y = 0.0f;
-        if (!std::isfinite(value.window_size.x)) value.window_size.x = 1280.0f;
-        if (!std::isfinite(value.window_size.y)) value.window_size.y = 620.0f;
-        value.version = 1;
-        value.layout = static_cast<gui::ui_state::layout_mode>(
-            std::clamp(static_cast<int>(value.layout), 0, 1));
-        value.energy = static_cast<gui::ui_state::energy_quality>(
-            std::clamp(static_cast<int>(value.energy), 0, 2));
-        value.window_size.x = std::clamp(value.window_size.x, 980.0f, 1800.0f);
-        value.window_size.y = std::clamp(value.window_size.y, 520.0f, 1100.0f);
-        for (auto& item : value.hud_layout)
+        value.accent_speed = std::isfinite(value.accent_speed)
+            ? std::clamp(value.accent_speed, 0.25f, 2.5f) : 1.0f;
+        value.panel_opacity = std::isfinite(value.panel_opacity)
+            ? std::clamp(value.panel_opacity, 0.76f, 1.0f) : 0.99f;
+        value.backdrop_dim = std::isfinite(value.backdrop_dim)
+            ? std::clamp(value.backdrop_dim, 0.0f, 0.85f) : 0.44f;
+        for (std::size_t i = 0; i < value.hud_layout.size(); ++i)
         {
-            item.x = std::isfinite(item.x) ? std::clamp(item.x, 0.f, 32768.f) : 10.f;
+            auto& item = value.hud_layout[i];
+            const float min_x = i == gui::ui_state::arraylist ? -32768.f : 0.f;
+            item.x = std::isfinite(item.x) ? std::clamp(item.x, min_x, 32768.f) : 10.f;
             item.y = std::isfinite(item.y) ? std::clamp(item.y, 0.f, 32768.f) : 10.f;
             item.scale = std::isfinite(item.scale) ? std::clamp(item.scale, .5f, 2.f) : 1.f;
         }
-        value.hud_layout[2].scale = 1.2f;
     }
 }
 
@@ -50,5 +46,3 @@ void gui::ui_state::load_preferences()
 
 // Layout and theme are session-only.
 void gui::ui_state::mark_preferences_dirty() { normalize(state); }
-void gui::ui_state::flush_preferences(bool, bool) {}
-

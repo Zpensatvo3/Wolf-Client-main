@@ -1,6 +1,5 @@
 #include "../src/mappings.hpp"
 #include "../src/modules/visual/chams_model.hpp"
-#include "../src/modules/visual/sky_bindings.hpp"
 #include <iostream>
 
 bool include_owners = false;
@@ -48,8 +47,6 @@ int main(int argc, char** argv)
     B(maps::PaletteData, palette); B(maps::PaletteData, storage); B(maps::PalettedContainer, data);
     B(maps::Chunk, getSectionArray); B(maps::WorldChunk, getBlockEntities);
     B(maps::TextureManager, getTexture); B(maps::AbstractClientPlayerEntity, getSkinTextures);
-    B(sky_bindings::World, getRegistryManager); B(sky_bindings::World, getDimension);
-    B(sky_bindings::Dimension, hasSkyLight); B(sky_bindings::Camera, getSubmersionType);
     B(chams_model::Model, constructor); B(chams_model::Model, setAngles); B(chams_model::Skin, model);
     B(chams_model::Loader, getModelPart); B(chams_model::Client, getEntityModelLoader);
 #if ONESTEP_MINECRAFT_26_1

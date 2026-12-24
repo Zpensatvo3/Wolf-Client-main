@@ -2,6 +2,7 @@
 #include "modules.hpp"
 #undef ONESTEP_UI_NO_REDIRECT
 #include "module_catalog.hpp"
+#include "vape/v421_catalog.hpp"
 
 namespace
 {
@@ -31,6 +32,7 @@ namespace
         { "vape_aim_assist", &modules::create_vape_aim },
         { "triggerbot", &create_module<modules::triggerbot> },
         { "mace_swap", &create_module<modules::mace_swap> },
+        { "auto_pre_hit", &create_module<modules::auto_pre_hit> },
         { "anchor_macro", &create_module<modules::anchor_macro> },
         { "safe_anchor", &create_module<modules::safe_anchor> },
         { "hit_crystal", &create_module<modules::hit_crystal> },
@@ -39,27 +41,13 @@ namespace
         { "arraylist", &create_module<modules::arraylist> },
         { "glow_esp", &create_module<modules::glow_esp> },
         { "chams", &create_module<modules::chams> },
-        { "china_hat", &create_module<modules::china_hat> },
-        { "wings", &create_module<modules::wings> },
-        { "cape", &create_module<modules::cape> },
-        { "sky", &create_module<modules::sky> },
-        { "ambience", &create_module<modules::ambience> },
-        { "trails", &create_module<modules::trails> },
-        { "hit_particles", &create_module<modules::hit_particles> },
-        { "jump_circles", &create_module<modules::jump_circles> },
-        { "block_highlight", &create_module<modules::block_highlight> },
-        { "view_model", &create_module<modules::view_model> },
         { "player_esp", &create_module<modules::player_esp> },
         { "item_esp", &create_module<modules::item_esp> },
         { "storage_esp", &create_module<modules::storage_esp> },
         { "block_esp", &create_module<modules::block_esp> },
         { "xray", &create_module<modules::xray> },
         { "radar", &create_module<modules::radar> },
-        { "spotify_hud", &create_module<modules::spotify_hud> },
-        { "target_hud", &create_module<modules::target_hud> },
-        { "potion_hud", &create_module<modules::potion_hud> },
         { "full_bright", &create_module<modules::full_bright> },
-        { "glint", &create_module<modules::glint> },
         { "optimizer", &create_module<modules::optimizer> },
         { "nametag", &create_module<modules::nametag> },
         { "jump_reset", &create_module<modules::jump_reset> },
@@ -75,7 +63,6 @@ namespace
         { "fast_stop", &create_module<modules::fast_stop> },
         { "strafe", &create_module<modules::strafe> },
         { "macro", &create_module<modules::macro> },
-        { "inventory_profile", &create_module<modules::inventory_profile> },
         { "hotbar_optimizer", &create_module<modules::hotbar_optimizer> },
         { "freecam", &create_module<modules::freecam> },
         { "fly", &create_module<modules::fly> },
@@ -101,4 +88,5 @@ void modules::register_default_modules()
         }
         register_module(instance);
     }
+    v421::register_modules();
 }

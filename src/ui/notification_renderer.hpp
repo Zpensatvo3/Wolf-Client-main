@@ -12,12 +12,11 @@ namespace gui::notification_ui
         ImTextureID check_icon = nullptr;
         ImTextureID cross_icon = nullptr;
         ImVec4 accent{.6f, .32f, 1.f, 1.f};
-        ImVec4 secondary{.38f, .62f, 1.f, 1.f};
         bool reduce_motion = false;
     };
     class renderer
     {
-        struct state { float offset = 0, alpha = 0; };
+        struct state { float offset = 0, alpha = 0; bool visible = false; };
         std::unordered_map<std::uint64_t, state> animations_;
         int position_ = -1;
     public:

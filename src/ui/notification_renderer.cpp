@@ -3,7 +3,6 @@
 #include <cfloat>
 #include <cmath>
 #include <string>
-#include <unordered_set>
 
 namespace
 {
@@ -70,34 +69,6 @@ namespace
         }
     }
 
-    void draw_progress_rail(ImDrawList* draw, ImVec2 minimum, ImVec2 maximum,
-        ImVec4 left_col, ImVec4 right_col, float remaining, float opacity)
-    {
-        const float rail_h = 3.5f;
-        const float rail_left = minimum.x + 10.f;
-        const float rail_right = maximum.x - 10.f;
-        const float rail_y = maximum.y - 8.f;
-        const float rail_w = rail_right - rail_left;
-        if (rail_w <= 6.f) return;
-
-        draw->AddRectFilled(ImVec2(rail_left, rail_y), ImVec2(rail_right, rail_y + rail_h),
-            IM_COL32(255, 255, 255, static_cast<int>(32.f * opacity)), 1.75f);
-
-        const float fill_w = rail_w * std::clamp(remaining, 0.f, 1.f);
-        if (fill_w <= 1.5f) return;
-
-        const float fill_right = rail_left + fill_w;
-        const int first = draw->VtxBuffer.Size;
-        draw->AddRectFilled(ImVec2(rail_left, rail_y), ImVec2(fill_right, rail_y + rail_h),
-            alpha(left_col, opacity), 1.75f);
-        for (int index = first; index < draw->VtxBuffer.Size; ++index)
-        {
-            auto& vertex = draw->VtxBuffer[index];
-            const float t = std::clamp((vertex.pos.x - rail_left) / std::max(1.f, fill_w), 0.f, 1.f);
-            const ImU32 rgb = ImGui::ColorConvertFloat4ToU32(tint(left_col, right_col, t));
-            vertex.col = (vertex.col & IM_COL32_A_MASK) | (rgb & ~IM_COL32_A_MASK);
-        }
-    }
 
     void draw_rounded_segment(ImDrawList* draw, ImVec2 a, ImVec2 b, ImU32 color, float thickness)
     {
@@ -172,7 +143,7 @@ void gui::notification_ui::renderer::render(const services::notifications::snaps
 {
     namespace model = services::notifications;
     if (snapshot.entries.empty()) { clear(); return; }
-    constexpr float margin = 16.f, title_size = 15.f, body_size = 12.5f;
+    constexpr float margin = 16.f, title_size = 16.f, body_size = 14.f;
     const float compact_width = std::min(218.f, viewport.Size.x - margin * 2.f);
     const float full_width = std::min(258.f, viewport.Size.x - margin * 2.f);
     if (compact_width < 120.f || viewport.Size.y < 64.f || !std::isfinite(compact_width)) { clear(); return; }
@@ -187,12 +158,12 @@ void gui::notification_ui::renderer::render(const services::notifications::snaps
     const ImVec4 surface_base(0.015f, 0.015f, 0.018f, 0.95f);
     const ImVec4 surface_top_base(0.032f, 0.032f, 0.036f, 0.95f);
     const ImVec4 text_primary(0.957f, 0.945f, 0.969f, 1.f);
-    const ImVec4 text_muted(0.694f, 0.675f, 0.737f, 1.f);
+    const ImVec4 text_muted(0.78f, 0.78f, 0.83f, 1.f);
     const ImVec4 active_green(0.18f, 0.92f, 0.48f, 1.f);
     const ImVec4 disabled_red(0.98f, 0.28f, 0.36f, 1.f);
 
     const float dt = ImGui::GetIO().DeltaTime;
-    std::unordered_set<std::uint64_t> alive;
+    for (auto& entry : animations_) entry.second.visible = false;
     float offset = 0.f;
     draw->PushClipRect(viewport.Pos, ImVec2(viewport.Pos.x + viewport.Size.x, viewport.Pos.y + viewport.Size.y), true);
     for (const auto& item : snapshot.entries)
@@ -216,9 +187,9 @@ void gui::notification_ui::renderer::render(const services::notifications::snaps
         const float height = body.empty() ? 62.f : 50.f + body_height;
         if (offset + height > viewport.Size.y - margin * 2.f) break;
 
-        alive.insert(item.id);
         auto [it, inserted] = animations_.try_emplace(item.id, state{offset, 0.f});
         auto& anim = it->second;
+        anim.visible = true;
         anim.offset = model::approach(anim.offset, offset, dt, style.reduce_motion);
         // A refreshed duplicate may revive a fading card. Ease that increase,
         // but keep exit opacity analytic so removal never cuts a visible tail.
@@ -240,12 +211,8 @@ void gui::notification_ui::renderer::render(const services::notifications::snaps
         // Prominent status-colored border around the pure black rounded card
         const ImVec4 border_tint = tint(ImVec4(1.f, 1.f, 1.f, 1.f), semantic, .92f);
         draw->AddRect(minimum, maximum, alpha(border_tint, .82f * opacity), card_rounding, 0, 1.6f);
-        draw->AddLine(
-            ImVec2(minimum.x + card_rounding, minimum.y + 1.5f),
-            ImVec2(maximum.x - card_rounding, minimum.y + 1.5f),
-            alpha(border_tint, .45f * opacity), 1.f);
 
-        const float content_center_y = y + (height - 8.f) * 0.5f;
+        const float content_center_y = y + height * 0.5f;
 
         // Title and optional body copy on the left
         const ImVec4 clip(x + text_left_pad, y + 6.f, maximum.x - right_icon_zone, maximum.y - 12.f);
@@ -264,9 +231,7 @@ void gui::notification_ui::renderer::render(const services::notifications::snaps
         draw_status_symbol(draw, icon_center, alpha(semantic, opacity),
             is_off || is_error, is_info, style.check_icon, style.cross_icon);
 
-        // Theme-colored duration progress bar along the bottom edge
-        draw_progress_rail(draw, minimum, maximum, style.accent, style.secondary, motion.remaining, opacity);
     }
     draw->PopClipRect();
-    std::erase_if(animations_, [&](const auto& pair) { return !alive.contains(pair.first); });
+    std::erase_if(animations_, [](const auto& pair) { return !pair.second.visible; });
 }

@@ -5,6 +5,11 @@
 
 namespace configs::cloud {
     std::string remote = "[]";
+    int shared_id = 0;
+    std::string share_saved(int id,bool listed) {
+        shared_id = listed ? id : -id;
+        return "Shared";
+    }
     bool offline = false;
     bool enqueue(std::function<void()> op) { op(); return true; }
     void request(action, std::string, int) { configs::accept_cloud(remote); }
@@ -23,6 +28,11 @@ int main()
     auto snapshot = configs::get_snapshot();
     assert(snapshot.success && snapshot.entries.size() == 1 && snapshot.entries[0].mine);
     const int id = snapshot.entries[0].id;
+    assert(configs::cloud::shared_id == 0);
+    configs::publish(id,"Test profile","","Player",payload,0,configs::visibility::listed);
+    assert(configs::cloud::shared_id == id);
+    configs::publish(id,"Test profile","","Player",payload,0,configs::visibility::unlisted);
+    assert(configs::cloud::shared_id == -id);
     configs::load(id);
     std::string loaded, name;
     assert(configs::consume_pending_payload(loaded, name) && loaded == payload && name == "Test profile");

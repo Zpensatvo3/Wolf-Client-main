@@ -267,6 +267,10 @@ public final class XrayBridge {
     public static boolean shouldDrawFace(Object block, Object neighborBlock, boolean neighborAir) {
         if (!isBlockVisible(block)) return false;
         if (!exposedOnly) return true;
+        return isOpenNeighbor(neighborBlock, neighborAir);
+    }
+
+    public static boolean isOpenNeighbor(Object neighborBlock, boolean neighborAir) {
         return neighborAir || (showFluidsEnabled && neighborBlock != null && fluidBlocks.contains(neighborBlock));
     }
 }

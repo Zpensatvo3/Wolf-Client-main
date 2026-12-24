@@ -17,7 +17,7 @@ public class WorldBridge {
     private final Class<?> clientType, playerType;
     private final Field instance, player, world, screen, options, manager;
     private final Method onThread, alive;
-    private final boolean[] prepared = new boolean[10];
+    private final boolean[] prepared = new boolean[11];
     private Field sneak, bound, keySymbol, scanCode, mouse, vx, vz, minX, minY, minZ, maxX, maxZ;
     private Field selected, main, pearlItem, cooldown;
     private Method pressed, setPressed, code, category, ground, velocity, bounds, mainHand, empty, item, count, copy, same;
@@ -90,8 +90,9 @@ public class WorldBridge {
         throw new NoSuchMethodException(name);
     }
     public void prepare(int feature) throws ReflectiveOperationException {
-        if (stopped || feature < 1 || feature > 9 || (feature < 3 && target != 12111)) throw new IllegalStateException("World feature/lifecycle");
+        if (stopped || feature < 1 || feature > 10 || (feature < 3 && target != 12111)) throw new IllegalStateException("World feature/lifecycle");
         if (prepared[feature]) return;
+        if (feature == 10) { prepareStrafe(); prepared[10] = true; return; }
         if (feature == 9) { prepareShield(); prepared[9]=true; return; }
         if (feature == 8) { prepareAura(); prepared[8] = true; return; }
         if (feature == 7) { prepareTotem(); prepared[7] = true; return; }
@@ -129,6 +130,7 @@ public class WorldBridge {
             sync = method(load("class_636"), "method_2911", void.class);
             cooldown = field(clientType, "field_1752", int.class, false); use = method(clientType, "method_1583", void.class);
             usingItem = method(playerType, "method_6115", boolean.class);
+            prepareTickLifecycle();
         }
         prepared[feature] = true;
     }
@@ -264,6 +266,102 @@ public class WorldBridge {
             pearlOwner = null; selected.setInt(owner[2], (int) owner[4]); sync.invoke(owner[3]);
         } else pearlOwner = null;
         return true;
+    }
+
+    protected native boolean pearlPermitted(long generation);
+    private volatile boolean pearlTickActive;
+    private volatile boolean pearlDone = true;
+    private volatile long pearlLastConfigTime;
+    private long pearlGeneration;
+    private int pearlStage;
+    private long pearlSwitchDelayNs;
+    private long pearlReturnDelayNs;
+    private long pearlNextAction;
+
+    public boolean tickPearl(boolean active, long generation, int switchDelayMs, int returnDelayMs)
+            throws ReflectiveOperationException {
+        if (stopped) return false;
+        Object c = client();
+        if (c == null) return false;
+        if (!active) { cancelPearl(); return false; }
+        prepare(2);
+        final long switchNs = Math.max(0, Math.min(150, switchDelayMs)) * 1_000_000L;
+        final long returnNs = Math.max(0, Math.min(250, returnDelayMs)) * 1_000_000L;
+        if (generation != pearlGeneration) {
+            releasePearl();
+            pearlGeneration = generation;
+            pearlStage = 0;
+            pearlNextAction = 0;
+            pearlDone = false;
+            pearlTickActive = true;
+        } else if (pearlDone) {
+            return false;
+        }
+        pearlSwitchDelayNs = switchNs;
+        pearlReturnDelayNs = returnNs;
+        pearlLastConfigTime = System.nanoTime();
+        if (!clientTickHooked) onPearlTick(c);
+        return pearlTickActive && !pearlDone;
+    }
+
+    public boolean cancelPearl() throws ReflectiveOperationException {
+        pearlTickActive = false;
+        pearlDone = true;
+        pearlStage = 0;
+        pearlNextAction = 0;
+        return releasePearl();
+    }
+
+    private void finishPearlTick() {
+        try { releasePearl(); } catch (ReflectiveOperationException ignored) {}
+        pearlTickActive = false;
+        pearlDone = true;
+        pearlStage = 0;
+        pearlNextAction = 0;
+    }
+
+    private void onPearlTick(Object c) {
+        if (!pearlTickActive || pearlDone || stopped || c == null) return;
+        final long now = System.nanoTime();
+        if (now - pearlLastConfigTime > 200_000_000L || !pearlPermitted(pearlGeneration)) {
+            finishPearlTick();
+            return;
+        }
+        try {
+            if (client() != c) { finishPearlTick(); return; }
+            Object[] observed = capturePearl();
+            if (observed == null) { finishPearlTick(); return; }
+            double[] data = (double[]) observed[6];
+            if (pearlStage == 0) {
+                int chosen = -1;
+                for (int i = 0; i < 9; ++i) {
+                    if (data[4 + i] == 1) { chosen = i; break; }
+                }
+                if (chosen < 0 || !beginPearl(observed, chosen)) { finishPearlTick(); return; }
+                if (pearlSwitchDelayNs <= 0) {
+                    if (!usePearl()) { finishPearlTick(); return; }
+                    pearlStage = 2;
+                    pearlNextAction = now + 55_000_000L + pearlReturnDelayNs;
+                    return;
+                }
+                pearlStage = 1;
+                pearlNextAction = now + pearlSwitchDelayNs;
+                return;
+            }
+            if (data[3] != 1) { finishPearlTick(); return; }
+            if (now < pearlNextAction) return;
+            if (pearlStage == 1) {
+                if (!usePearl()) { finishPearlTick(); return; }
+                pearlStage = 2;
+                pearlNextAction = now + 55_000_000L + pearlReturnDelayNs;
+                return;
+            }
+            if (pearlStage == 2) {
+                finishPearlTick();
+            }
+        } catch (Throwable t) {
+            finishPearlTick();
+        }
     }
     // Independent Java controller. No Argon code, tick listener, native callback,
     // queued task or worker owns this state; one client frame performs at most one action.
@@ -555,13 +653,17 @@ public class WorldBridge {
         if (!Double.isFinite(reach) || reach <= 0) reach = 3.05;
         return rayIntersectsAABB(ox, oy, oz, dx, dy, dz, lx, ly, lz, hx, hy, hz, reach);
     }
+    private static long tickAlignedNs(int ms) {
+        return ms <= 0 ? 0L : Math.max(0L, ms * 1_000_000L - 8_000_000L);
+    }
     private boolean breakCrystal(Object c, Object e, long now, int delay) throws ReflectiveOperationException {
         if (!crystalSession(c) || !crystalMatches(e) || !crystalVisible(e) || !crystalAimingAt(c, e)) return false;
         int id = (int) crystalId.invoke(e);
         if (crystalById.invoke(crystalWorld, id) != e) return false;
         crystalTarget = e; crystalTargetId = id;
         if (crystalStage != 3) { crystalStarted = now; crystalBreakAttempts = 0; }
-        crystalStage = 3; ++crystalBreakAttempts; crystalNext = now + Math.max(35, delay) * 1_000_000L;
+        crystalStage = 3; ++crystalBreakAttempts;
+        crystalNext = now + (clientTickHooked ? tickAlignedNs(delay) : Math.max(20, delay) * 1_000_000L);
         crystalAttack.invoke(crystalManager, crystalPlayer, e);
         if (crystalSession(client())) crystalSwing.invoke(crystalPlayer, crystalHand);
         return true;
@@ -618,7 +720,7 @@ public class WorldBridge {
             if (crystalStage == 3) {
                 Object e = crystalById.invoke(w, crystalTargetId);
                 if (e == null || (e == crystalTarget && !(boolean) crystalAlive.invoke(e))) {
-                    resetCrystal(restore); crystalStage = 4; crystalNext = now + placeDelay * 1_000_000L; return;
+                    resetCrystal(restore); crystalStage = 4; crystalNext = now + tickAlignedNs(placeDelay); return;
                 }
                 if (e != crystalTarget || now - crystalStarted > 360_000_000L || crystalBreakAttempts >= 4) {
                     crystalRequireRelease = true; resetCrystal(restore); return;
@@ -635,7 +737,7 @@ public class WorldBridge {
                     if (!breakCrystal(c, e, now, breakDelay)) { crystalRequireRelease = true; resetCrystal(restore); }
                 } else if (now - crystalStarted > 480_000_000L) {
                     if (crystalPlaceAttempts < 3 && crystalSite() && crystalClear()) {
-                        crystalStage = 1; crystalNext = now + 35_000_000L;
+                        crystalStage = 1; crystalNext = now + (clientTickHooked ? 0L : 20_000_000L);
                     } else { crystalRequireRelease = true; resetCrystal(restore); }
                 }
                 return;
@@ -703,13 +805,29 @@ public class WorldBridge {
                 for (int i = 0; i < 9; ++i) if (crystalHeld(inv, i)) { chosen = i; break; }
                 if (chosen < 0) { resetCrystal(false); return; }
             }
+            boolean immediatePlace = existing == null && clientTickHooked && crystalPlaceAttempts > 0 && placeDelay == 0;
             crystalStage = existing == null ? 1 : 2; crystalStarted = now;
             int firstDelay = existing == null ? placeDelay : breakDelay;
-            crystalNext = now + (chosen == slot ? firstDelay : Math.max(25, firstDelay)) * 1_000_000L;
+            crystalNext = now + ((chosen == slot || immediatePlace) ? tickAlignedNs(firstDelay) : Math.max(25, firstDelay) * 1_000_000L);
             if (!suppressCrystalUse(c, kind, keyCode)) { crystalRequireRelease = true; resetCrystal(false); return; }
             if (chosen != slot) {
                 crystalOldSlot = slot; crystalOwnedSlot = chosen;
                 crystalSelected.setInt(inv, chosen); crystalSync.invoke(m);
+            }
+            if (immediatePlace && now - crystalNext >= 0 && crystalSession(c) && crystalHeld(inv, chosen) &&
+                crystalSite() && crystalClear() && crystalReach(crystalBaseX + .5, crystalBaseY + 1., crystalBaseZ + .5, crystalBlockRange)) {
+                Object placeHit = crystalCrosshair.get(c);
+                Object placePos = crystalHitType.isInstance(placeHit) && crystalGetType.invoke(placeHit) == crystalBlockType
+                    ? crystalGetBlock.invoke(placeHit) : null;
+                if (placePos != null && (int) crystalGetX.invoke(placePos) == crystalBaseX &&
+                    (int) crystalGetY.invoke(placePos) == crystalBaseY && (int) crystalGetZ.invoke(placePos) == crystalBaseZ) {
+                    crystalStage = 2; ++crystalPlaceAttempts; crystalStarted = now; crystalNext = now + tickAlignedNs(breakDelay);
+                    Object result = crystalPlace.invoke(m, p, crystalHand, placeHit);
+                    if (result == null || !(boolean) crystalAccepted.invoke(result)) {
+                        crystalRequireRelease = true; resetCrystal(restore); return;
+                    }
+                    if (crystalSession(client())) crystalSwing.invoke(p, crystalHand);
+                }
             }
         } catch (ReflectiveOperationException | RuntimeException error) {
             // A failed vanilla call may already have sent its packet. Suspend
@@ -723,18 +841,19 @@ public class WorldBridge {
         }
     }
 
-    // Shield decisions, tick delays, hotbar lease and attacks are Java-owned.
+    // Click-only Shield Breaker: swaps locally on manual click or prepares for Triggerbot,
+    // and only restores hotbar slots at START_CLIENT_TICK on a post-attack tick.
     protected native long shieldService(int operation, Object p, Object w, Object e, long generation);
     private volatile boolean shieldActive;
     private volatile long shieldGeneration, shieldLastConfigTime;
-    private int shieldSwitchTicks, shieldHitTicks, shieldPreferred=0, shieldReturnDelay=110;
-    private boolean shieldSwitchBack=true, shieldStun, shieldClickSimulation, shieldHoldAxe, shieldFailed;
+    private int shieldPreferred=0, shieldReturnDelay=50;
+    private boolean shieldSwitchBack=true, shieldFailed, shieldInClientTick;
     private Method shieldSync;
-    private Object shieldPlayer, shieldWorld, shieldManager, shieldInv, shieldTarget, shieldManualOverride;
-    private Object shieldPendingTarget;
-    private int shieldOldSlot=-1, shieldOwnedSlot=-1, shieldCandidateSlot=-1;
-    private long shieldTick, shieldSwitchReady, shieldHitReady, shieldLastAttackTick=-1, shieldReturnAt, shieldFallbackAt;
-    private boolean shieldTrigger, shieldRestoring;
+    private Object shieldPlayer, shieldWorld, shieldManager, shieldInv, shieldTarget;
+    private Object[] shieldPendingRestore;
+    private int shieldOldSlot=-1, shieldOwnedSlot=-1, shieldInteractTick=-1, shieldPendingRestoreInteractTick=-1;
+    private long shieldReturnAt, shieldSwitchedAt, shieldFallbackAt;
+    private boolean shieldTrigger;
 
     private void prepareShield() throws ReflectiveOperationException {
         prepare(4); // Shared exact ray/cooldown/input bindings, never native weapon logic.
@@ -742,25 +861,32 @@ public class WorldBridge {
     }
     private void shieldClearLease() {
         shieldPlayer=shieldWorld=shieldManager=shieldInv=shieldTarget=null;
-        shieldOldSlot=shieldOwnedSlot=shieldCandidateSlot=-1;
-        shieldReturnAt=shieldSwitchReady=shieldHitReady=0; shieldTrigger=shieldRestoring=false;
+        shieldOldSlot=shieldOwnedSlot=shieldInteractTick=-1;
+        shieldReturnAt=shieldSwitchedAt=0; shieldTrigger=false;
     }
     private boolean shieldRestore(boolean force) throws ReflectiveOperationException {
-        if (shieldOldSlot<0) { shieldClearLease(); return true; }
+        Object p=shieldPlayer, w=shieldWorld, m=shieldManager, inv=shieldInv;
+        int old=shieldOldSlot, owned=shieldOwnedSlot, interactTick=shieldInteractTick;
+        shieldClearLease();
+        if (old<0) return true;
         Object c=client(); if (c==null) return false;
-        if (player.get(c)==shieldPlayer && world.get(c)==shieldWorld && manager.get(c)==shieldManager &&
-            triggerInventory.invoke(shieldPlayer)==shieldInv &&
-            (triggerSelected.getInt(shieldInv)==shieldOwnedSlot || (shieldRestoring && triggerSelected.getInt(shieldInv)==shieldOldSlot)) &&
-            (force || shieldSwitchBack) && shieldOldSlot!=shieldOwnedSlot) {
-            shieldRestoring=true;
-            triggerSelected.setInt(shieldInv,shieldOldSlot);
-            shieldSync.invoke(shieldManager); // Keep the lease on failure; a later cleanup retries.
+        if (player.get(c)==p && world.get(c)==w && manager.get(c)==m &&
+            triggerInventory.invoke(p)==inv && triggerSelected.getInt(inv)==owned &&
+            (force || shieldSwitchBack) && old!=owned) {
+            int currentTick=triggerTicks.getInt(p);
+            if (clientTickHooked && (!shieldInClientTick || currentTick==interactTick)) {
+                shieldPendingRestore=new Object[]{p,w,m,inv,old,owned};
+                shieldPendingRestoreInteractTick=interactTick;
+            } else {
+                shieldPendingRestore=null;
+                triggerSelected.setInt(inv,old);
+                shieldSync.invoke(m);
+            }
         }
-        shieldClearLease(); return true;
+        return true;
     }
     public boolean cancelShield() throws ReflectiveOperationException {
         shieldActive=false;
-        shieldPendingTarget=null; shieldManualOverride=null;
         return shieldRestore(shieldReturnAt==0);
     }
     private boolean shieldCurrent() throws ReflectiveOperationException {
@@ -777,7 +903,6 @@ public class WorldBridge {
     }
     private int shieldAxeSlot(Object inv,int selectedSlot) throws ReflectiveOperationException {
         if (triggerAxe(triggerStack.invoke(inv,selectedSlot))) return selectedSlot;
-        if (shieldHoldAxe) return -1;
         if (triggerAxe(triggerStack.invoke(inv,shieldPreferred))) return shieldPreferred;
         for (int i=0;i<9;i++) if (triggerAxe(triggerStack.invoke(inv,i))) return i;
         return -1;
@@ -787,31 +912,19 @@ public class WorldBridge {
         Object inv=triggerInventory.invoke(p); if (inv==null) return -1;
         int selectedSlot=triggerSelected.getInt(inv); if (selectedSlot<0 || selectedSlot>8) return -1;
         if (shieldPlayer!=null && (shieldPlayer!=p || shieldWorld!=w || shieldManager!=m || shieldInv!=inv)) shieldClearLease();
-        if (shieldRestoring) {
-            if (!shieldRestore(true)) return -1;
-            selectedSlot=triggerSelected.getInt(inv);
-        }
         if (shieldOldSlot>=0 && selectedSlot!=shieldOwnedSlot) {
-            shieldManualOverride=e; shieldClearLease(); return -1;
+            shieldClearLease(); return -1;
         }
-        if (shieldManualOverride==e) return -1;
-        if (shieldManualOverride!=null) shieldManualOverride=null;
-        if (shieldHoldAxe && !triggerAxe(triggerStack.invoke(inv,shieldOldSlot>=0?shieldOldSlot:selectedSlot))) {
-            shieldRestore(true); return -1;
-        }
-        if (shieldTarget!=e || shieldPlayer!=p || shieldWorld!=w || (shieldOldSlot<0 && shieldCandidateSlot!=selectedSlot)) {
-            if (!shieldRestore(true)) return -1;
-            selectedSlot=triggerSelected.getInt(inv);
-            if (selectedSlot<0 || selectedSlot>8) return -1;
-            shieldPlayer=p; shieldWorld=w; shieldManager=m; shieldInv=inv; shieldTarget=e;
-            shieldCandidateSlot=selectedSlot; shieldSwitchReady=shieldTick+shieldSwitchTicks;
-        }
-        if (shieldTick<shieldSwitchReady) { shieldTrigger=fromTrigger; return -1; }
+        int tick=triggerTicks.getInt(p);
         if (shieldOldSlot<0) {
-            int axe=shieldAxeSlot(inv,selectedSlot); if (axe<0) return -1;
+            int axe=shieldAxeSlot(inv,selectedSlot); if (axe<0 || axe==selectedSlot) return axe;
+            shieldPlayer=p; shieldWorld=w; shieldManager=m; shieldInv=inv; shieldTarget=e;
             shieldOldSlot=selectedSlot; shieldOwnedSlot=axe; shieldTrigger=fromTrigger;
-            shieldHitReady=shieldTick+shieldHitTicks;
-            if (axe!=selectedSlot) { triggerSelected.setInt(inv,axe); shieldSync.invoke(m); }
+            shieldInteractTick=tick;
+            shieldSwitchedAt=System.nanoTime();
+            shieldReturnAt=0;
+            triggerSelected.setInt(inv,axe);
+            if (fromTrigger) shieldSync.invoke(m);
         }
         if (!triggerAxe(triggerStack.invoke(inv,shieldOwnedSlot))) { shieldRestore(true); return -1; }
         shieldTrigger=fromTrigger; shieldReturnAt=0;
@@ -821,110 +934,112 @@ public class WorldBridge {
         return shieldOldSlot>=0 && shieldPlayer==p && shieldWorld==w && shieldOwnedSlot==selectedSlot ? shieldOldSlot : -1;
     }
     private int shieldTriggerState(Object c,Object p,Object w,Object m,Object e,int slot) throws ReflectiveOperationException {
-        if (!shieldCurrent() || !shieldTrigger || shieldOldSlot<0 || shieldPlayer!=p || shieldWorld!=w ||
+        if (!shieldCurrent() || !shieldTrigger || System.nanoTime()-shieldSwitchedAt>250_000_000L || shieldOldSlot<0 || shieldPlayer!=p || shieldWorld!=w ||
             shieldManager!=m || shieldTarget!=e || shieldOwnedSlot!=slot || triggerInventory.invoke(p)!=shieldInv ||
             triggerSelected.getInt(shieldInv)!=slot || !triggerAxe(triggerStack.invoke(shieldInv,slot)) ||
             shieldFresh(c,p,w,m)!=e) return -1;
-        return shieldTick>=shieldHitReady ? 1 : 0;
+        return 1;
     }
     private void shieldFinishTrigger(boolean consumed) throws ReflectiveOperationException {
         if (!shieldTrigger) return;
         shieldTrigger=false;
         if (!consumed) { shieldRestore(true); return; }
-        shieldLastAttackTick=shieldTick; shieldHitReady=shieldTick+Math.max(1,shieldHitTicks);
-        if (shieldSwitchBack) shieldReturnAt=System.nanoTime()+shieldReturnDelay*1_000_000L;
+        Object c=client();
+        if (c!=null && shieldPlayer!=null && player.get(c)==shieldPlayer)
+            shieldInteractTick=triggerTicks.getInt(shieldPlayer);
+        shieldSwitchedAt=System.nanoTime();
+        if (shieldSwitchBack) shieldReturnAt=shieldSwitchedAt+shieldReturnDelay*1_000_000L;
         else shieldClearLease();
     }
     public boolean prepareShieldManual() throws ReflectiveOperationException {
         Object c=client(); if (c==null || !shieldCurrent()) return false;
         Object p=player.get(c),w=world.get(c),m=manager.get(c),e=shieldFresh(c,p,w,m);
         if (e==null) return false;
-        int slot=shieldPrepare(c,p,w,m,e,false);
-        // A real click takes the lease away from Triggerbot. Its vanilla attack
-        // is not submitted here, but its owned slot still needs timed cleanup.
-        if (slot>=0) {
-            if (shieldSwitchBack) shieldReturnAt=System.nanoTime()+shieldReturnDelay*1_000_000L;
+        Object inv=triggerInventory.invoke(p); if (inv==null) return false;
+        int selectedSlot=triggerSelected.getInt(inv); if (selectedSlot<0 || selectedSlot>8) return false;
+        if (shieldOldSlot>=0 && shieldPlayer==p && shieldWorld==w && shieldManager==m &&
+            shieldInv==inv && selectedSlot==shieldOwnedSlot && triggerAxe(triggerStack.invoke(inv,shieldOwnedSlot))) {
+            shieldTrigger=false;
+            shieldTarget=e;
+            shieldInteractTick=triggerTicks.getInt(p);
+            shieldSwitchedAt=System.nanoTime();
+            if (shieldSwitchBack) shieldReturnAt=shieldSwitchedAt+shieldReturnDelay*1_000_000L;
             else shieldClearLease();
+            return true;
         }
-        return slot>=0 || (shieldTarget==e && shieldTick<shieldSwitchReady);
+        int slot=shieldPrepare(c,p,w,m,e,false);
+        if (slot<0 || shieldOldSlot<0) return false;
+        // Local slot selection only in WndProc: Minecraft's attackEntity() sends
+        // HeldItemChange + Attack on-tick in vanilla order.
+        if (shieldSwitchBack) {
+            shieldInteractTick=triggerTicks.getInt(p);
+            shieldSwitchedAt=System.nanoTime();
+            shieldReturnAt=shieldSwitchedAt+shieldReturnDelay*1_000_000L;
+        } else {
+            shieldClearLease();
+        }
+        return true;
     }
-    public void tickShield(boolean active,long generation,int switchTicks,int hitTicks,int preferred,int returnDelay,
-        boolean switchBack,boolean stun,boolean clickSimulation,boolean holdAxe) throws ReflectiveOperationException {
+    public void tickShield(boolean active,long generation,int preferred,int returnDelay,boolean switchBack)
+            throws ReflectiveOperationException {
         Object c=client(); if (c==null) return;
         if (!active) { cancelShield(); return; }
         if (shieldFailed) return;
-        if (switchTicks<0 || switchTicks>20 || hitTicks<0 || hitTicks>20 || preferred<0 || preferred>8 ||
-            returnDelay<75 || returnDelay>500) throw new IllegalArgumentException("Shield settings");
+        if (preferred<0 || preferred>8 || returnDelay<0 || returnDelay>250)
+            throw new IllegalArgumentException("Shield settings");
         prepare(9);
         if ((!shieldActive || shieldGeneration!=generation) && !shieldRestore(true)) return;
-        shieldGeneration=generation; shieldSwitchTicks=switchTicks; shieldHitTicks=hitTicks; shieldPreferred=preferred;
-        shieldReturnDelay=returnDelay; shieldSwitchBack=switchBack; shieldStun=stun;
-        shieldClickSimulation=clickSimulation; shieldHoldAxe=holdAxe;
+        shieldGeneration=generation; shieldPreferred=preferred;
+        shieldReturnDelay=returnDelay; shieldSwitchBack=switchBack;
         shieldActive=true; shieldLastConfigTime=System.nanoTime();
-        if (clickSimulation) prepareTriggerSimulation();
-        // Fabric ticks are authoritative; the no-Fabric fallback is capped at 20 Hz.
         if (!clientTickHooked && shieldLastConfigTime>=shieldFallbackAt) {
             shieldFallbackAt=shieldLastConfigTime+50_000_000L; onShieldTick(c);
         }
     }
     private void onShieldTick(Object c) {
-        if (stopped || (!shieldActive && shieldOldSlot<0)) return;
+        if (stopped || (!shieldActive && shieldOldSlot<0 && shieldPendingRestore==null)) return;
+        shieldInClientTick=true;
         try {
-            ++shieldTick;
+            if (shieldPendingRestore!=null) {
+                Object p=player.get(c),w=world.get(c),m=manager.get(c);
+                if (p==null || w==null || m==null) {
+                    shieldPendingRestore=null;
+                } else {
+                    int currentTick=triggerTicks.getInt(p);
+                    if (currentTick==shieldPendingRestoreInteractTick) return;
+                    Object[] pending=shieldPendingRestore;
+                    shieldPendingRestore=null;
+                    Object inv=triggerInventory.invoke(p);
+                    int old=(int)pending[4], owned=(int)pending[5];
+                    if (p==pending[0] && w==pending[1] && m==pending[2] && inv==pending[3] &&
+                        triggerSelected.getInt(inv)==owned && old>=0 && old<9 && old!=owned) {
+                        triggerSelected.setInt(inv,old);
+                        shieldSync.invoke(m);
+                    }
+                }
+            }
+            if (!shieldActive) return;
             if (!shieldCurrent()) { cancelShield(); return; }
             Object p=player.get(c),w=world.get(c),m=manager.get(c);
             if (!live(c,p,w) || m==null) { cancelShield(); return; }
-            if (shieldRestoring) { shieldRestore(true); return; }
             if (shieldPlayer!=null && (p!=shieldPlayer || w!=shieldWorld || m!=shieldManager ||
-                triggerInventory.invoke(p)!=shieldInv)) shieldClearLease();
-            if (shieldManualOverride!=null && triggerFresh(c,p)!=shieldManualOverride) shieldManualOverride=null;
+                triggerInventory.invoke(p)!=shieldInv)) { shieldClearLease(); return; }
             if (shieldOldSlot>=0 && triggerSelected.getInt(shieldInv)!=shieldOwnedSlot) {
-                shieldManualOverride=shieldTarget; shieldClearLease(); return;
+                shieldClearLease(); return;
             }
             if (shieldReturnAt>0) {
-                if (System.nanoTime()>=shieldReturnAt) shieldRestore(false);
-                return;
+                int currentTick=triggerTicks.getInt(p);
+                long now=System.nanoTime();
+                boolean stuckTimeout=shieldSwitchedAt!=0 && now-shieldSwitchedAt>=250_000_000L;
+                if ((shieldInteractTick>=0 && currentTick<=shieldInteractTick) && !stuckTimeout) return;
+                if (now>=shieldReturnAt || stuckTimeout) shieldRestore(false);
             }
-            // Triggerbot alone chooses/cools down the hit whenever it is enabled.
-            if (triggerRequested && System.nanoTime()-triggerLastConfigTime<=500_000_000L) return;
-            Object e=shieldFresh(c,p,w,m);
-            if (e==null) { shieldManualOverride=null; shieldRestore(true); return; }
-            int slot=shieldPrepare(c,p,w,m,e,false);
-            if (slot<0 || shieldTick<shieldHitReady || shieldLastAttackTick==shieldTick) return;
-            float cooldownValue=(float)triggerCooldown.invoke(p,0.f);
-            if (!Float.isFinite(cooldownValue) || cooldownValue<.9f || cooldownValue>1.f) return;
-            shieldPendingTarget=e;
-            try { shieldService(1,p,w,e,shieldGeneration); }
-            finally { shieldPendingTarget=null; }
         } catch (ReflectiveOperationException | RuntimeException error) {
             shieldFailed=true;
             try { cancelShield(); } catch (ReflectiveOperationException cleanup) { error.addSuppressed(cleanup); }
+        } finally {
+            shieldInClientTick=false;
         }
-    }
-    public boolean executeShieldAction() throws ReflectiveOperationException {
-        Object c=client(); if (c==null || !shieldCurrent() || shieldPendingTarget==null) return false;
-        Object p=player.get(c),w=world.get(c),m=manager.get(c);
-        if (p!=shieldPlayer || w!=shieldWorld || m!=shieldManager || shieldTrigger ||
-            triggerInventory.invoke(p)!=shieldInv || triggerSelected.getInt(shieldInv)!=shieldOwnedSlot ||
-            !triggerAxe(triggerStack.invoke(shieldInv,shieldOwnedSlot)) ||
-            shieldFresh(c,p,w,m)!=shieldPendingTarget) return false;
-        float cd=(float)triggerCooldown.invoke(p,0.f);
-        if (!Float.isFinite(cd) || cd<.9f || cd>1.f || shieldTick<shieldHitReady || shieldLastAttackTick==shieldTick) return false;
-        long manual=shieldService(3,p,w,null,shieldGeneration);
-        if (manual<0) return false;
-        shieldLastAttackTick=shieldTick; // Never replay after a possibly sent attack.
-        shieldHitReady=shieldTick+Math.max(1,shieldHitTicks);
-        shieldReturnAt=System.nanoTime()+shieldReturnDelay*1_000_000L;
-        triggerAttack.invoke(m,p,shieldPendingTarget); triggerSwing.invoke(p,triggerHand);
-        if (shieldClickSimulation) simulateCombatClick(c,p,w,shieldGeneration,manual,true);
-        // Opt-in Argon-style second hit is standalone only; revalidate its target.
-        if (shieldStun && shieldFresh(c,p,w,m)==shieldPendingTarget &&
-            triggerSelected.getInt(shieldInv)==shieldOwnedSlot) {
-            triggerAttack.invoke(m,p,shieldPendingTarget); triggerSwing.invoke(p,triggerHand);
-            if (shieldClickSimulation) simulateCombatClick(c,p,w,shieldGeneration,manual,true);
-        }
-        if (!shieldSwitchBack) shieldClearLease();
-        return true;
     }
 
     // Triggerbot owns its decisions in Java; the native callback exposes shared
@@ -935,6 +1050,7 @@ public class WorldBridge {
     private Field triggerX, triggerZ, triggerRenderer;
     private Method triggerAlive, triggerInvisible, triggerUsing, triggerInventory, triggerStack, triggerEmpty, triggerItem;
     private Method triggerCooldown, triggerGround, triggerWater, triggerSwimming, triggerFlying, triggerClimbing;
+    private Method triggerCooldowns, triggerIsCooling;
     private Method triggerRiding, triggerSprinting, triggerBlind, triggerBlocking, triggerId, triggerCamera, triggerPick;
     private Method triggerBlockRange, triggerEntityRange, triggerAttack, triggerSwing, triggerEntry, triggerInTag;
     private Method triggerGetWindow, triggerGetHandle, triggerGlfwMouse;
@@ -990,6 +1106,9 @@ public class WorldBridge {
         triggerEmpty = mappedMethod(stack, "method_7960", boolean.class);
         triggerItem = mappedMethod(stack, "method_7909", itemType);
         triggerCooldown = mappedMethod(playerType, "method_7261", float.class, float.class);
+        Class<?> cooldowns = load("class_1796");
+        triggerCooldowns = mappedMethod(playerType, "method_7357", cooldowns);
+        triggerIsCooling = mappedMethod(cooldowns, "method_7904", boolean.class, target == 12101 ? itemType : stack);
         triggerGround = mappedMethod(entity, "method_24828", boolean.class);
         triggerWater = mappedMethod(entity, "method_5799", boolean.class);
         triggerSwimming = mappedMethod(entity, "method_5681", boolean.class);
@@ -1053,7 +1172,11 @@ public class WorldBridge {
                     onTriggerTick(a[0]);
                     onCrystalTick(a[0]);
                     onSafeAnchorTick(a[0]);
+                    onAnchorNormalTick(a[0]);
+                    onMaceSwapTick(a[0]);
+                    onStrafeTick(a[0]);
                     onAuraTick(a[0]);
+                    onPearlTick(a[0]);
                 }
                 return null;
             });
@@ -1089,6 +1212,20 @@ public class WorldBridge {
         } catch (Throwable ignored) {}
     }
 
+    private native void maceSwapNativeTick();
+    private volatile boolean maceSwapTickActive;
+    public boolean setMaceSwapActive(boolean active) {
+        maceSwapTickActive = active;
+        if (active) prepareTickLifecycle();
+        return clientTickHooked;
+    }
+    private void onMaceSwapTick(Object c) {
+        if (!maceSwapTickActive || stopped || c == null) return;
+        try {
+            maceSwapNativeTick();
+        } catch (Throwable ignored) {}
+    }
+
     private void onCrystalTick(Object c) {
         if (!crystalTickActive || crystalFailed || crystalRequireRelease || stopped || c == null) return;
         final long now = System.nanoTime();
@@ -1120,6 +1257,8 @@ public class WorldBridge {
         } catch (Throwable t) {
             triggerFailed = true;
             try { cancelTrigger(); } catch (Throwable cleanup) { t.addSuppressed(cleanup); }
+            System.err.println("[OneStep] Triggerbot paused after client tick failure");
+            t.printStackTrace(System.err);
         }
     }
 
@@ -1215,9 +1354,46 @@ public class WorldBridge {
     private boolean triggerAxe(Object s) throws ReflectiveOperationException {
         return s != null && !(boolean) triggerEmpty.invoke(s) && triggerAxe.isInstance(triggerItem.invoke(s));
     }
+    private boolean triggerItemReady(Object p, Object inv, int slot) throws ReflectiveOperationException {
+        Object stack = triggerStack.invoke(inv, slot);
+        if (stack == null) return false;
+        if ((boolean) triggerEmpty.invoke(stack)) return true;
+        // Modern cooldown groups belong to the stack, not necessarily its base item.
+        Object key = target == 12101 ? triggerItem.invoke(stack) : stack;
+        Object cooldowns = triggerCooldowns.invoke(p);
+        return key != null && cooldowns != null && !(boolean) triggerIsCooling.invoke(cooldowns, key);
+    }
+
+    private Object preHitRocket;
+    private int preHitOrigin = -1;
+    private float preHitCharge;
+    private long preHitStarted;
+    private long preHitRetryAfter;
+
+    private int preHitPreference(Object p, Object w, Object inv, int slot) throws ReflectiveOperationException {
+        int preferred = (int) triggerService(11, p, w, null, slot, 0);
+        if (preferred < 1 || preferred > 9) {
+            preHitRetryAfter = 0;
+            return 0;
+        }
+        Object stack = triggerStack.invoke(inv, slot);
+        if (stack == null || (boolean) triggerEmpty.invoke(stack)) return 0;
+        if (preHitRocket == null) {
+            if (triggerSword(stack)) return 0;
+            preHitRocket = mappedField(load("class_1802"), "field_8639", load("class_1792"), true).get(null);
+        }
+        return triggerItem.invoke(stack) == preHitRocket ? preferred : 0;
+    }
+
+    private void triggerStrike(Object m, Object p, Object e, boolean swingHand) throws ReflectiveOperationException {
+        triggerAttack.invoke(m, p, e);
+        if (swingHand) triggerSwing.invoke(p, triggerHand);
+    }
+
     private boolean triggerWeapon(Object p, Object w, Object inv, int slot, int weapon) throws ReflectiveOperationException {
         int original = shieldStartingSlot(p,w,slot);
         if (original<0) original=(int)triggerService(6,p,w,null,slot,0);
+        if (original == -2) return false; // Manual pre-hit owns the sword until the next tick.
         if (original >= 0 && original < 9) slot = original;
         Object s = triggerStack.invoke(inv, slot);
         return weapon == 0 || (weapon == 1 ? triggerSword(s) : triggerAxe(s));
@@ -1279,6 +1455,7 @@ public class WorldBridge {
                 triggerWorld != null ? triggerWorld : c != null ? world.get(c) : null, null, 0, 0); }
         } finally {
             triggerPlayer = triggerWorld = triggerManager = triggerTarget = triggerInv = null;
+            preHitOrigin = -1;
             triggerSlot = triggerPreparedSlot = triggerPreparationTicks = triggerLastTicks = -1;
             // Timing contains no game references and must survive target loss,
             // cancellation and helper restoration. Never reroll it on reacquisition.
@@ -1292,7 +1469,13 @@ public class WorldBridge {
         triggerRequested=active;
         if (active) triggerLastConfigTime=System.nanoTime();
         if (!active) { cancelTrigger(); return; }
-        if (triggerFailed) return;
+        if (triggerFailed) {
+            // Never replay an attempt in the failed generation. A new user
+            // activation must discard its target and restore any owned slot.
+            if (generation == triggerGenerationArg) return;
+            cancelTrigger();
+            triggerFailed = false;
+        }
         if (!Float.isFinite(low) || !Float.isFinite(high) || low < .5f || high > 1.f || low > high ||
             missChance < 0 || missChance > 100 || targets < 0 || targets > 2 ||
             weapon < 0 || weapon > 2 || criticals < 0 || criticals > 3) { cancelTrigger(); return; }
@@ -1320,6 +1503,7 @@ public class WorldBridge {
         float low, float high, int missChance, int targets, int weapon, int criticals,
         boolean onClick, boolean swingHand, boolean clickSimulation) throws ReflectiveOperationException {
         final long now = System.nanoTime();
+        boolean inPreHit = false;
         try {
             if (onClick && !triggerLeftDown(c)) { cancelTrigger(); return; }
             if (clickSimulation) prepareTriggerSimulation();
@@ -1328,8 +1512,31 @@ public class WorldBridge {
             if (!triggerEligible(c, p, w, m, e, targets)) { cancelTrigger(); return; }
             Object inv = triggerInventory.invoke(p);
             int slot = inv == null ? -1 : triggerSelected.getInt(inv);
-            if (slot < 0 || slot > 8 || !triggerWeapon(p, w, inv, slot, weapon)) { cancelTrigger(); return; }
-            float cd = (float) triggerCooldown.invoke(p, 0.f);
+            if (slot < 0 || slot > 8) { cancelTrigger(); return; }
+            boolean preparedAxe = shieldTrigger && triggerPreparedSlot >= 0;
+            if (preparedAxe && (triggerGeneration != generation || triggerManual != manual ||
+                triggerPreparedSlot != slot || shieldTriggerState(c,p,w,m,e,slot) != 1)) {
+                cancelTrigger(); return;
+            }
+            boolean preparedSword = preHitOrigin >= 0;
+            inPreHit = preparedSword || (triggerPreparedSlot < 0 && weapon != 2);
+            int preHit = inPreHit ? preHitPreference(p, w, inv, preparedSword ? preHitOrigin : slot) : 0;
+            if (preparedSword && (preHit == 0 || now - preHitStarted > 250_000_000L ||
+                triggerPlayer != p || triggerWorld != w || triggerManager != m || triggerTarget != e ||
+                triggerInv != inv || triggerPreparedSlot != slot || triggerGeneration != generation ||
+                !triggerSword(triggerStack.invoke(inv, slot)) || triggerService(7,p,w,e,slot,0) <= 0)) {
+                cancelTrigger(); return;
+            }
+            inPreHit = false;
+            if (preHit > 0 && preHitRetryAfter != 0 && now - preHitRetryAfter < 0) {
+                cancelTrigger(); return;
+            }
+            if (preHit == 0 && !triggerWeapon(p, w, inv, slot, weapon)) { cancelTrigger(); return; }
+            if (!triggerItemReady(p, inv, slot)) { cancelTrigger(); return; }
+            // Snapshot the starting weapon's charge; changing slots may reset the local meter.
+            // Only the same, still-owned axe swap may reuse the validated starting charge.
+            float cd = preparedAxe ? triggerLastCooldown :
+                preparedSword ? preHitCharge : (float) triggerCooldown.invoke(p, 0.f);
             int ticks = triggerTicks.getInt(p);
             if (!Float.isFinite(cd) || cd < 0 || cd > 1 || ticks < 0) { cancelTrigger(); return; }
             if (triggerPlayer != p || triggerWorld != w || triggerManager != m || triggerTarget != e ||
@@ -1350,7 +1557,7 @@ public class WorldBridge {
                 if (triggerPreparedSlot >= 0) { cancelTrigger(); return; }
                 triggerCycle(now, low, high); return;
             }
-            if (triggerPreparedSlot >= 0 && ticks == triggerPreparationTicks) return;
+            if (!preparedAxe && triggerPreparedSlot >= 0 && ticks == triggerPreparationTicks) return;
             if ((triggerNotBefore != 0 && now - triggerNotBefore < 0) || now - triggerReady < 0 || cd < triggerThreshold) return;
             boolean ground = (boolean) triggerGround.invoke(p);
             double fall = ((Number) triggerFall.get(p)).doubleValue();
@@ -1370,21 +1577,21 @@ public class WorldBridge {
             } else triggerCritical = -1;
             boolean shield = triggerShield(p, e);
             if (triggerPreparedSlot>=0) {
-                if (shieldTrigger) {
-                    int ready=shieldTriggerState(c,p,w,m,e,triggerPreparedSlot);
-                    if (ready<0) { cancelTrigger(); return; }
-                    if (ready==0) return;
-                } else if (triggerService(7,p,w,e,triggerPreparedSlot,0)<=0) { cancelTrigger(); return; }
+                if (!preparedAxe && triggerService(7,p,w,e,triggerPreparedSlot,0)<=0) { cancelTrigger(); return; }
             } else {
                 int chosen;
                 if (shield && shieldActive) {
-                    chosen=shieldPrepare(c,p,w,m,e,true);
+                    // An axe already in hand requires no temporary slot ownership.
+                    chosen=triggerAxe(triggerStack.invoke(inv,slot)) ? slot : shieldPrepare(c,p,w,m,e,true);
                     if (chosen<0) return;
-                    if (chosen==slot) {
-                        int ready=shieldTriggerState(c,p,w,m,e,chosen);
-                        if (ready<0) { cancelTrigger(); return; }
-                        if (ready==0) return;
-                    }
+                } else if (!shield && preHit > 0) {
+                    inPreHit = true;
+                    chosen = (int) triggerService(12, p, w, e, preHit, 0);
+                    if (chosen < 0 || chosen > 8 || chosen == slot) { cancelTrigger(); return; }
+                    preHitOrigin = slot;
+                    preHitCharge = cd;
+                    preHitStarted = now;
+                    inPreHit = false;
                 } else chosen=(int)triggerService(shield?10:3,p,w,e,0,0);
                 if (chosen>=0 && chosen<9 && chosen!=slot) {
                     triggerPreparedSlot=triggerSlot=chosen; triggerPreparationTicks=ticks;
@@ -1395,10 +1602,11 @@ public class WorldBridge {
             // All checks and the vanilla calls happen synchronously on the client
             // thread. Never queue a Windows click, replay failures or catch up.
             Object current = client();
-            float finalCooldown = (float) triggerCooldown.invoke(p, 0.f);
+            float finalCooldown = preparedAxe || preparedSword ? cd : (float) triggerCooldown.invoke(p, 0.f);
             if (current != c || player.get(c) != p || world.get(c) != w || manager.get(c) != m ||
                 triggerInventory.invoke(p) != inv || triggerSelected.getInt(inv) != triggerSlot ||
                 !triggerEligible(c, p, w, m, e, targets) ||
+                !triggerItemReady(p, inv, triggerSlot) ||
                 !Float.isFinite(finalCooldown) || finalCooldown > 1.f || finalCooldown < requiredCharge ||
                 triggerService(8, p, w, e, 0, generation) != manual ||
                 (onClick && !triggerLeftDown(c)) ||
@@ -1414,16 +1622,25 @@ public class WorldBridge {
             // Reserve the next cycle before a mutating call: an exception may
             // follow an already sent packet, so this feature then suspends.
             triggerNotBefore = now + 50_000_000L;
-            triggerAttack.invoke(m, p, e);
-            if (swingHand) triggerSwing.invoke(p, triggerHand);
+            triggerStrike(m, p, e, swingHand);
             if (clickSimulation) simulateTriggerClick(c, p, w, generation, manual);
             shieldFinishTrigger(true);
             triggerService(4, p, w, e, 0, 0);
+            preHitOrigin = -1;
             triggerPreparedSlot = triggerPreparationTicks = -1;
             triggerLastTicks = triggerTicks.getInt(p);
             triggerLastCooldown = (float) triggerCooldown.invoke(p, 0.f);
             triggerCycle(now, low, high);
         } catch (ReflectiveOperationException | RuntimeException error) {
+            if (inPreHit) {
+                // Drop this attempt. Only rocket swaps back off, never ordinary attacks.
+                if (preHitRetryAfter == 0 || now - preHitRetryAfter >= 0)
+                    System.err.println("[OneStep] Auto Pre Hit swap cancelled: " +
+                        (error.getCause() == null ? error : error.getCause()));
+                preHitRetryAfter = now + 1_000_000_000L;
+                cancelTrigger();
+                return;
+            }
             triggerFailed = true;
             try { cancelTrigger(); } catch (ReflectiveOperationException cleanup) { error.addSuppressed(cleanup); }
             throw error;
@@ -1454,13 +1671,9 @@ public class WorldBridge {
     private boolean jumpSeeded, jumpPending, jumpConfirmed, jumpHolding, jumpSourceLiving;
     private boolean jumpAwaitingSource, jumpOnlyCombat, jumpFailed;
 
-    private void prepareJump() throws ReflectiveOperationException {
-        Class<?> entity = load("class_1297"), binding = load("class_304");
-        Class<?> input = load("class_3675$class_306"), type = load("class_3675$class_307");
-        Class<?> abilities = load("class_1656"), source = load("class_1282");
-        jumpLiving = load("class_1309");
-        jumpPlayerBase = load("class_1657");
-        jumpKey = mappedField(load("class_315"), "field_1903", binding, false);
+    private void prepareInputBindings() throws ReflectiveOperationException {
+        if (jumpSetPressed != null) return;
+        Class<?> binding = load("class_304"), input = load("class_3675$class_306"), type = load("class_3675$class_307");
         jumpBound = mappedField(binding, "field_1655", input, false);
         jumpSymbols = mappedField(type, "field_1668", type, true);
         jumpScans = mappedField(type, "field_1671", type, true);
@@ -1469,9 +1682,21 @@ public class WorldBridge {
         jumpCategory = mappedMethod(input, "method_1442", type);
         jumpPressed = mappedMethod(binding, "method_1434", boolean.class);
         jumpSetPressed = mappedMethod(binding, "method_23481", void.class, boolean.class);
+        Class<?> window = load("class_1041");
+        jumpGetWindow = mappedMethod(clientType, "method_22683", window);
+        jumpGetHandle = mappedMethod(window, "method_4490", long.class);
+        Class<?> glfw = Class.forName("org.lwjgl.glfw.GLFW", false, loader);
+        jumpGlfwKey = jumpGlfwMethod(glfw, "glfwGetKey", long.class, int.class);
+        jumpGlfwMouse = jumpGlfwMethod(glfw, "glfwGetMouseButton", long.class, int.class);
+        jumpGlfwScan = jumpGlfwMethod(glfw, "glfwGetKeyScancode", int.class);
+        jumpGlfwAttrib = jumpGlfwMethod(glfw, "glfwGetWindowAttrib", long.class, int.class);
+    }
+    private void prepareMovementQueries() throws ReflectiveOperationException {
+        if (jumpFlying != null) return;
+        Class<?> entity = load("class_1297"), abilities = load("class_1656");
+        jumpLiving = load("class_1309");
         jumpHurt = mappedField(jumpLiving, "field_6235", int.class, false);
         jumpAge = mappedField(entity, "field_6012", int.class, false);
-        jumpCooldown = mappedField(jumpLiving, "field_6228", int.class, false);
         jumpGround = mappedMethod(entity, "method_24828", boolean.class);
         jumpUsing = mappedMethod(jumpLiving, "method_6115", boolean.class);
         jumpSleeping = mappedMethod(jumpLiving, "method_6113", boolean.class);
@@ -1483,16 +1708,16 @@ public class WorldBridge {
         jumpAbilities = mappedMethod(playerType, "method_31549", abilities);
         jumpAllowFlight = mappedField(abilities, "field_7478", boolean.class, false);
         jumpFlying = mappedField(abilities, "field_7479", boolean.class, false);
+    }
+    private void prepareJump() throws ReflectiveOperationException {
+        prepareInputBindings();
+        prepareMovementQueries();
+        Class<?> entity = load("class_1297"), binding = load("class_304"), source = load("class_1282");
+        jumpPlayerBase = load("class_1657");
+        jumpKey = mappedField(load("class_315"), "field_1903", binding, false);
+        jumpCooldown = mappedField(jumpLiving, "field_6228", int.class, false);
         jumpSource = mappedMethod(jumpLiving, "method_6081", source);
         jumpAttacker = mappedMethod(source, "method_5529", entity);
-        Class<?> window = load("class_1041");
-        jumpGetWindow = mappedMethod(clientType, "method_22683", window);
-        jumpGetHandle = mappedMethod(window, "method_4490", long.class);
-        Class<?> glfw = Class.forName("org.lwjgl.glfw.GLFW", false, loader);
-        jumpGlfwKey = jumpGlfwMethod(glfw, "glfwGetKey", long.class, int.class);
-        jumpGlfwMouse = jumpGlfwMethod(glfw, "glfwGetMouseButton", long.class, int.class);
-        jumpGlfwScan = jumpGlfwMethod(glfw, "glfwGetKeyScancode", int.class);
-        jumpGlfwAttrib = jumpGlfwMethod(glfw, "glfwGetWindowAttrib", long.class, int.class);
     }
     private static Method jumpGlfwMethod(Class<?> glfw, String name, Class<?>... args) throws ReflectiveOperationException {
         Method m = glfw.getMethod(name, args);
@@ -1546,19 +1771,131 @@ public class WorldBridge {
         Object abilities = jumpAbilities.invoke(p);
         return abilities != null && !jumpAllowFlight.getBoolean(abilities) && !jumpFlying.getBoolean(abilities);
     }
+    private Object[] releaseKeyOwner(Object[] owner, Field keyField) throws ReflectiveOperationException {
+        if (owner == null) return null;
+        Object c = client(); if (c == null) return owner;
+        // Clear our old synthetic press even if the binding object was replaced.
+        // If that same binding was rebound, preserve the NEW physical key state.
+        boolean current = options.get(c) == owner[0] && keyField.get(owner[0]) == owner[1];
+        Object input = current ? jumpBound.get(owner[1]) : null;
+        boolean physical = current && jumpDescriptor(input) != null && jumpWindow(c) == (long) owner[3] &&
+            jumpPhysical(input, (long) owner[3]);
+        jumpSetPressed.invoke(owner[1], physical);
+        return null;
+    }
     private boolean releaseJump() throws ReflectiveOperationException {
-        if (jumpOwner != null) {
-            Object c = client(); if (c == null) return false;
-            // Clear our old synthetic press even if the binding object was replaced.
-            // If that same binding was rebound, preserve the NEW physical key state.
-            boolean current=options.get(c) == jumpOwner[0] && jumpKey.get(jumpOwner[0]) == jumpOwner[1];
-            Object input=current ? jumpBound.get(jumpOwner[1]) : null;
-            boolean physical=current && jumpDescriptor(input)!=null && jumpWindow(c)==(long)jumpOwner[3] &&
-                jumpPhysical(input,(long)jumpOwner[3]);
-            jumpSetPressed.invoke(jumpOwner[1],physical);
-            jumpOwner = null;
+        jumpOwner = releaseKeyOwner(jumpOwner, jumpKey);
+        return jumpOwner == null;
+    }
+
+    // Input-only KeyBinding strafe executed on START_CLIENT_TICK (zero setVelocity / simulation tampering).
+    private Field strafeForwardKey, strafeBackKey, strafeLeftKey, strafeRightKey, strafeSneakKey, strafeAttackKey;
+    private Method strafeSprinting, strafeLava;
+    private Object strafePlayer, strafeWorld, strafeOptions, strafeLeftObj, strafeRightObj;
+    private Object[] strafeLeftOwner, strafeRightOwner;
+    private long strafeWindowHandle, strafeGeneration;
+    private volatile boolean strafeActive;
+    private boolean strafeFailed;
+    private native int strafeService(long generation, int flags, int tickAge);
+
+    private void prepareStrafe() throws ReflectiveOperationException {
+        prepareInputBindings();
+        prepareMovementQueries();
+        Class<?> entity = load("class_1297"), optsType = load("class_315"), binding = load("class_304");
+        strafeForwardKey = mappedField(optsType, "field_1894", binding, false);
+        strafeBackKey = mappedField(optsType, "field_1881", binding, false);
+        strafeLeftKey = mappedField(optsType, "field_1913", binding, false);
+        strafeRightKey = mappedField(optsType, "field_1849", binding, false);
+        strafeSneakKey = mappedField(optsType, "field_1832", binding, false);
+        strafeAttackKey = mappedField(optsType, "field_1886", binding, false);
+        strafeSprinting = mappedMethod(entity, "method_5624", boolean.class);
+        strafeLava = mappedMethod(entity, "method_5771", boolean.class);
+    }
+    private boolean strafePhysical(Object key, long handle) throws ReflectiveOperationException {
+        if (key == null) return false;
+        Object input = jumpBound.get(key);
+        return input != null && jumpDescriptor(input) != null && jumpPhysical(input, handle);
+    }
+    private void releaseStrafe() throws ReflectiveOperationException {
+        if (strafeLeftKey != null) strafeLeftOwner = releaseKeyOwner(strafeLeftOwner, strafeLeftKey);
+        if (strafeRightKey != null) strafeRightOwner = releaseKeyOwner(strafeRightOwner, strafeRightKey);
+    }
+    public void cancelStrafe() throws ReflectiveOperationException {
+        strafeActive = false;
+        strafePlayer = strafeWorld = strafeOptions = strafeLeftObj = strafeRightObj = null;
+        strafeWindowHandle = 0;
+        if (prepared[10] && client() != null) releaseStrafe();
+    }
+    public void tickStrafe(boolean active, long generation) throws ReflectiveOperationException {
+        if (!active || strafeFailed || stopped) { cancelStrafe(); return; }
+        prepare(10);
+        prepareTickLifecycle();
+        try { installAnchorEvents(); } catch (Throwable ignored) {}
+        if (!clientTickHooked && legitEvents == null) { cancelStrafe(); return; }
+        strafeGeneration = generation;
+        strafeActive = true;
+    }
+    private void onStrafeTick(Object c) {
+        if (!strafeActive || strafeFailed || stopped || !prepared[10]) return;
+        try { runStrafeTick(c); }
+        catch (ReflectiveOperationException | RuntimeException error) {
+            strafeFailed = true;
+            try { cancelStrafe(); } catch (ReflectiveOperationException ignored) {}
         }
-        return true;
+    }
+    private void runStrafeTick(Object c) throws ReflectiveOperationException {
+        if (c == null || client() != c) { cancelStrafe(); return; }
+        Object p = player.get(c), w = world.get(c), opts = options.get(c);
+        long handle = jumpWindow(c);
+        if (handle == 0 || !live(c, p, w) || opts == null) { releaseStrafe(); return; }
+        Object fwd = strafeForwardKey.get(opts), back = strafeBackKey.get(opts);
+        Object left = strafeLeftKey.get(opts), right = strafeRightKey.get(opts);
+        Object sneakObj = strafeSneakKey.get(opts), attackObj = strafeAttackKey.get(opts);
+        Object leftInput = left == null ? null : jumpBound.get(left), rightInput = right == null ? null : jumpBound.get(right);
+        if (fwd == null || back == null || left == null || right == null || sneakObj == null ||
+            leftInput == null || rightInput == null || jumpDescriptor(leftInput) == null || jumpDescriptor(rightInput) == null) {
+            releaseStrafe(); return;
+        }
+        if (p != strafePlayer || w != strafeWorld || opts != strafeOptions ||
+            left != strafeLeftObj || right != strafeRightObj || handle != strafeWindowHandle) {
+            releaseStrafe();
+            strafePlayer = p; strafeWorld = w; strafeOptions = opts;
+            strafeLeftObj = left; strafeRightObj = right; strafeWindowHandle = handle;
+        }
+        Object abilities = jumpAbilities.invoke(p);
+        boolean flying = abilities != null && jumpFlying.getBoolean(abilities);
+        boolean attacking = strafePhysical(attackObj, handle) || (int) jumpGlfwMouse.invoke(null, handle, 0) == 1;
+        int flags = 0;
+        if ((boolean) jumpGround.invoke(p)) flags |= (1 << 0);
+        if ((boolean) strafeSprinting.invoke(p)) flags |= (1 << 1);
+        if (strafePhysical(sneakObj, handle) || (boolean) jumpPressed.invoke(sneakObj)) flags |= (1 << 2);
+        if ((boolean) jumpUsing.invoke(p)) flags |= (1 << 3);
+        if ((boolean) jumpWater.invoke(p)) flags |= (1 << 4);
+        if ((boolean) strafeLava.invoke(p)) flags |= (1 << 5);
+        if ((boolean) jumpSwimming.invoke(p)) flags |= (1 << 6);
+        if ((boolean) jumpClimbing.invoke(p)) flags |= (1 << 7);
+        if ((boolean) jumpFallFlying.invoke(p)) flags |= (1 << 8);
+        if ((boolean) jumpRiding.invoke(p)) flags |= (1 << 9);
+        if (flying) flags |= (1 << 10);
+        if (strafePhysical(fwd, handle) || (boolean) jumpPressed.invoke(fwd)) flags |= (1 << 11);
+        if (strafePhysical(back, handle) || (boolean) jumpPressed.invoke(back)) flags |= (1 << 12);
+        if (jumpPhysical(leftInput, handle)) flags |= (1 << 13);
+        if (jumpPhysical(rightInput, handle)) flags |= (1 << 14);
+        if (attacking) flags |= (1 << 15);
+        if (jumpHurt.getInt(p) != 0) flags |= (1 << 16);
+
+        int action = strafeService(strafeGeneration, flags, jumpAge.getInt(p));
+        if (action < 0) { cancelStrafe(); return; }
+        boolean wantLeft = action == 1, wantRight = action == 2;
+        if (!wantLeft && strafeLeftOwner != null) strafeLeftOwner = releaseKeyOwner(strafeLeftOwner, strafeLeftKey);
+        if (!wantRight && strafeRightOwner != null) strafeRightOwner = releaseKeyOwner(strafeRightOwner, strafeRightKey);
+        if (wantLeft) {
+            strafeLeftOwner = new Object[]{opts, left, leftInput, handle};
+            jumpSetPressed.invoke(left, true);
+        } else if (wantRight) {
+            strafeRightOwner = new Object[]{opts, right, rightInput, handle};
+            jumpSetPressed.invoke(right, true);
+        }
     }
     public void cancelJump() throws ReflectiveOperationException {
         if (!prepared[5] || client() == null) return;
@@ -1679,12 +2016,15 @@ public class WorldBridge {
     private Object anchorOwnershipWorld, anchorOwnershipPlayer;
     private final java.util.Set<String> anchorOwned = new java.util.HashSet<>();
     private Object[] anchorUseOwner;
+    private Object[] anchorPendingRestore;
     private boolean[] anchorFlags;
     private int[] anchorValues;
     private int anchorStage, anchorAfterSwitch, anchorDesiredSlot, anchorOldSlot = -1, anchorOwnedSlot = -1;
-    private int anchorDueTick, anchorLastTick = -1;
+    private int anchorDueTick, anchorLastTick = -1, anchorInteractTick = -1, anchorPendingRestoreInteractTick = -1;
     private long anchorGeneration, anchorWindowHandle, anchorStarted, anchorWaiting;
-    private boolean anchorRequireRelease, anchorFailed;
+    private volatile long anchorLastConfigTime;
+    private volatile boolean anchorNormalActive;
+    private boolean anchorRequireRelease, anchorFailed, anchorInClientTick;
 
     private void prepareAnchor() throws ReflectiveOperationException {
         Class<?> entity = load("class_1297"), inv = load("class_1661"), stack = load("class_1799");
@@ -1747,6 +2087,7 @@ public class WorldBridge {
         anchorGlfwAttrib = jumpGlfwMethod(glfw,"glfwGetWindowAttrib",long.class,int.class);
         if (anchorItemValue == null || anchorGlowstone == null || anchorBlockValue == null || anchorCharges == null)
             throw new IllegalStateException("Uninitialized anchor bindings");
+        prepareTickLifecycle();
     }
     private long anchorWindow(Object c) throws ReflectiveOperationException {
         Object w = anchorGetWindow.invoke(c); long handle = w == null ? 0 : (long) anchorGetHandle.invoke(w);
@@ -1789,10 +2130,18 @@ public class WorldBridge {
         if (anchorFlags != null && anchorFlags.length == 6 && !anchorFlags[5]) return;
         if (c != null && inv != null && old >= 0 && old < 9 && old != owned && player.get(c) == p && world.get(c) == w && manager.get(c) == m &&
             anchorInventory.invoke(p) == inv && anchorSelected.getInt(inv) == owned) {
-            anchorSelected.setInt(inv,old); anchorSync.invoke(m);
+            int currentTick=anchorTicks.getInt(p);
+            if (clientTickHooked && (!anchorInClientTick || currentTick == anchorInteractTick)) {
+                anchorPendingRestore=new Object[]{p,w,m,inv,old,owned};
+                anchorPendingRestoreInteractTick=anchorInteractTick;
+            } else {
+                anchorPendingRestore=null;
+                anchorSelected.setInt(inv,old); anchorSync.invoke(m);
+            }
         }
     }
     public void cancelAnchor() throws ReflectiveOperationException {
+        anchorNormalActive=false;
         if (!prepared[6]) return;
         Object c=client(); if (c == null) return;
         anchorRequireRelease = true;
@@ -1877,6 +2226,45 @@ public class WorldBridge {
         anchorStage=1; anchorAfterSwitch=action; anchorDesiredSlot=slot;
         anchorDueTick=tick+(anchorSelected.getInt(anchorInv) == slot ? 0 : anchorValues[1]);
     }
+    private boolean anchorSwitchSlot(int slot,long generation,int tick) throws ReflectiveOperationException {
+        if (slot < 0 || slot > 8) { finishAnchor(); return false; }
+        if (anchorSelected.getInt(anchorInv) != slot) {
+            if (!anchorRoll(anchorValues[2]) || !anchorPermitted(generation) || !anchorSame(client())) { finishAnchor(); return false; }
+            anchorOwnedSlot=slot; anchorSelected.setInt(anchorInv,slot); anchorLastTick=tick; anchorSync.invoke(anchorManager);
+        }
+        return true;
+    }
+    private void anchorStepOrSchedule(Object c,long generation,boolean[] flags,int action,int slot,int stepDelay,int tick) throws ReflectiveOperationException {
+        if (anchorValues[1] != 0 || stepDelay != 0) { anchorSchedule(action,slot,tick); return; }
+        if (action == 2) {
+            if (!anchorSwitchSlot(slot,generation,tick)) return;
+            Object state=anchorStateAt.invoke(anchorWorld,anchorTarget);
+            if (!anchorHeld(anchorOwnedSlot,anchorItemValue) || state == null || !(boolean) anchorReplaceable.invoke(state)) { finishAnchor(); return; }
+            Object hit=anchorHit(c,anchorSupport,anchorFace); anchorStage=3;
+            if (!anchorUse(c,hit)) finishAnchor();
+            return;
+        }
+        if (action == 4) {
+            if (!anchorSwitchSlot(slot,generation,tick)) return;
+            int charge=anchorCharge(anchorTarget);
+            if (charge > 0) {
+                if (flags[4]) finishAnchor(); else anchorStepOrSchedule(c,generation,flags,6,anchorSafeSlot(anchorValues[7]-1),anchorValues[5],tick);
+                return;
+            }
+            if (charge < 0 || !anchorHeld(anchorOwnedSlot,anchorGlowstone) || !anchorRoll(anchorValues[4])) { finishAnchor(); return; }
+            if (anchorCrossHit(c,anchorTarget) == null) { anchorStage=4; anchorDueTick=tick; return; }
+            Object hit=anchorHit(c,anchorTarget,null); anchorStage=5;
+            if (!anchorUse(c,hit)) finishAnchor();
+            return;
+        }
+        if (action == 6) {
+            if (!anchorSwitchSlot(slot,generation,tick)) return;
+            if (anchorCharge(anchorTarget) < 1 || anchorHeld(anchorOwnedSlot,anchorGlowstone) || !anchorRoll(anchorValues[6])) { finishAnchor(); return; }
+            if (anchorCrossHit(c,anchorTarget) == null) { anchorStage=6; anchorDueTick=tick; return; }
+            Object hit=anchorHit(c,anchorTarget,null); anchorStage=7;
+            if (!anchorUse(c,hit)) finishAnchor();
+        }
+    }
     private void finishAnchor() throws ReflectiveOperationException {
         anchorRequireRelease=true; resetAnchorSlot(); // Keep the vanilla-use gate until physical release.
     }
@@ -1930,7 +2318,8 @@ public class WorldBridge {
         if (hit == null || !anchorSame(client()) || !anchorPermitted(anchorGeneration) ||
             anchorUseOwner == null || !anchorPhysical(anchorUseOwner[2],anchorWindowHandle) ||
             !anchorUsingAllowed() || (anchorFlags[1] && anchorDeadNearby())) return false;
-        anchorLastTick=anchorTicks.getInt(anchorPlayer); anchorWaiting=System.nanoTime();
+        int tick=anchorTicks.getInt(anchorPlayer);
+        anchorLastTick=tick; anchorInteractTick=tick; anchorWaiting=System.nanoTime();
         Object result=anchorInteract.invoke(anchorManager,anchorPlayer,anchorHand,hit);
         if (result == null || !(boolean) anchorAccepted.invoke(result)) return false;
         if (!anchorSame(client())) return false;
@@ -1940,6 +2329,39 @@ public class WorldBridge {
             if (key[0]==2 && key[1]==1) anchorClick(c);
         }
         return true;
+    }
+    private void onAnchorNormalTick(Object c) {
+        if (stopped || !prepared[6]) return;
+        anchorInClientTick=true;
+        try {
+            if (anchorPendingRestore != null) {
+                Object p=player.get(c),w=world.get(c),m=manager.get(c);
+                if (p == null || w == null || m == null) {
+                    anchorPendingRestore=null;
+                } else {
+                    int currentTick=anchorTicks.getInt(p);
+                    if (currentTick == anchorPendingRestoreInteractTick) return;
+                    Object[] pending=anchorPendingRestore;
+                    anchorPendingRestore=null;
+                    Object inv=anchorInventory.invoke(p);
+                    int old=(int) pending[4],owned=(int) pending[5];
+                    if (p == pending[0] && w == pending[1] && m == pending[2] && inv == pending[3] &&
+                        anchorSelected.getInt(inv) == owned && old >= 0 && old < 9 && old != owned) {
+                        anchorSelected.setInt(inv,old); anchorSync.invoke(m);
+                    }
+                }
+            }
+            if (!anchorNormalActive || anchorExecutionMode != 0 || anchorFailed) return;
+            if (System.nanoTime()-anchorLastConfigTime > 200_000_000L || !anchorPermitted(anchorGeneration)) {
+                anchorNormalActive=false; cancelAnchor(); return;
+            }
+            runAnchorNormalStep(c,anchorGeneration,anchorFlags);
+        } catch (Throwable error) {
+            anchorFailed=true; anchorNormalActive=false;
+            try { cancelAnchor(); } catch (Throwable cleanup) { error.addSuppressed(cleanup); }
+        } finally {
+            anchorInClientTick=false;
+        }
     }
     private void tickAnchorNormal(boolean active,long generation,boolean[] flags,int[] values) throws ReflectiveOperationException {
         Object c=client(); if (c == null) return;
@@ -1954,9 +2376,22 @@ public class WorldBridge {
             boolean changed=anchorFlags != null && (generation != anchorGeneration || !java.util.Arrays.equals(flags,anchorFlags) || !java.util.Arrays.equals(values,anchorValues));
             if (changed) cancelAnchor();
             anchorGeneration=generation; anchorFlags=flags.clone(); anchorValues=values.clone();
-            if (anchorFailed || !anchorPermitted(generation)) { cancelAnchor(); return; }
+            anchorLastConfigTime=System.nanoTime();
+            if (anchorFailed || !anchorPermitted(generation)) { anchorNormalActive=false; cancelAnchor(); return; }
+            anchorNormalActive=true;
+            if (!clientTickHooked) runAnchorNormalStep(c,generation,anchorFlags);
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            anchorFailed=true; anchorNormalActive=false;
+            try { cancelAnchor(); } catch (ReflectiveOperationException cleanup) { error.addSuppressed(cleanup); }
+            throw error;
+        }
+    }
+    private void runAnchorNormalStep(Object c,long generation,boolean[] flags) throws ReflectiveOperationException {
+        try {
+            if (client() != c) { cancelAnchor(); return; }
             Object p=player.get(c),w=world.get(c),m=manager.get(c); long handle=anchorWindow(c);
             if (!live(c,p,w) || m == null || handle == 0) { cancelAnchor(); return; }
+            int[] values=anchorValues;
             if (anchorOwnershipWorld != w || anchorOwnershipPlayer != p) {
                 anchorOwned.clear(); anchorOwnershipWorld=w; anchorOwnershipPlayer=p;
             }
@@ -2014,10 +2449,7 @@ public class WorldBridge {
                 if (slot < 0 || slot > 8 || (anchorAfterSwitch == 2 && !anchorHeld(slot,anchorItemValue)) ||
                     (anchorAfterSwitch == 4 && !anchorHeld(slot,anchorGlowstone)) ||
                     (anchorAfterSwitch == 6 && anchorHeld(slot,anchorGlowstone))) { finishAnchor(); return; }
-                if (anchorSelected.getInt(anchorInv) != slot) {
-                    if (!anchorRoll(values[2]) || !anchorPermitted(generation) || !anchorSame(client())) { finishAnchor(); return; }
-                    anchorOwnedSlot=slot; anchorSelected.setInt(anchorInv,slot); anchorLastTick=tick; anchorSync.invoke(m);
-                }
+                if (!anchorSwitchSlot(slot,generation,tick)) return;
                 anchorStage=anchorAfterSwitch;
                 anchorDueTick=tick+(anchorStage == 4 ? values[3] : anchorStage == 6 ? values[5] : 0);
                 return;
@@ -2033,16 +2465,16 @@ public class WorldBridge {
                 int observedCharge=anchorCharge(anchorTarget);
                 if (observedCharge >= 0) {
                     if (anchorOwned.size() >= 256) anchorOwned.clear(); anchorOwned.add(anchorKey(anchorTarget));
-                    if (observedCharge==0) anchorSchedule(4,anchorFind(anchorGlowstone),tick);
+                    if (observedCharge==0) anchorStepOrSchedule(c,generation,flags,4,anchorFind(anchorGlowstone),values[3],tick);
                     else if (flags[4]) finishAnchor();
-                    else anchorSchedule(6,anchorSafeSlot(values[7]-1),tick);
+                    else anchorStepOrSchedule(c,generation,flags,6,anchorSafeSlot(values[7]-1),values[5],tick);
                 } else if (now-anchorWaiting >= 650_000_000L) finishAnchor();
                 return;
             }
             if (anchorStage == 4) {
                 int charge=anchorCharge(anchorTarget);
                 if (charge>0) {
-                    if (flags[4]) finishAnchor(); else anchorSchedule(6,anchorSafeSlot(values[7]-1),tick);
+                    if (flags[4]) finishAnchor(); else anchorStepOrSchedule(c,generation,flags,6,anchorSafeSlot(values[7]-1),values[5],tick);
                     return;
                 }
                 if (charge < 0 || !anchorHeld(anchorOwnedSlot,anchorGlowstone) || !anchorRoll(values[4])) { finishAnchor(); return; }
@@ -2053,7 +2485,7 @@ public class WorldBridge {
             if (anchorStage == 5) {
                 int charge=anchorCharge(anchorTarget);
                 if (charge > 0) {
-                    if (flags[4]) finishAnchor(); else anchorSchedule(6,anchorSafeSlot(values[7]-1),tick);
+                    if (flags[4]) finishAnchor(); else anchorStepOrSchedule(c,generation,flags,6,anchorSafeSlot(values[7]-1),values[5],tick);
                 } else if (charge < 0 || now-anchorWaiting >= 650_000_000L) finishAnchor();
                 return;
             }
@@ -2105,6 +2537,7 @@ public class WorldBridge {
         onTotemTick(c);
         onAnchorLegitTick(c);
         onSafeAnchorTick(c);
+        if (!clientTickHooked) onStrafeTick(c);
         onAuraTick(c);
     }
     private void prepareAnchorLegit() throws ReflectiveOperationException {
@@ -2343,7 +2776,8 @@ public class WorldBridge {
     private Field totemHandler, totemScreenHandler, totemSync, totemSelected;
     private Object totemValue, totemSwap, totemPlayer, totemWorld, totemManager, totemInventoryOwner;
     private Object totemOpenedScreen;
-    private int totemClock=-1, totemCloseClock=-1, totemOpenCooldown=0, totemOwnedClicks=0;
+    private int totemClock=-1, totemCloseClock=-1, totemOpenClock=-1, totemOpenCooldown=0, totemOwnedClicks=0;
+    private int totemLastDelay=-1, totemLastOpen=-1, totemLastGap=-1, totemLastClose=-1;
     private volatile boolean totemActive;
     private boolean totemFailed;
     private long totemGeneration;
@@ -2384,7 +2818,14 @@ public class WorldBridge {
     }
     public void cancelTotem() {
         totemPlayer=totemWorld=totemManager=totemInventoryOwner=totemOpenedScreen=null;
-        totemClock=totemCloseClock=-1; totemOpenCooldown=0; totemOwnedClicks=0; totemActive=false;
+        totemClock=totemCloseClock=totemOpenClock=-1; totemOpenCooldown=0; totemOwnedClicks=0;
+        totemLastDelay=totemLastOpen=totemLastGap=totemLastClose=-1; totemActive=false;
+    }
+    private int totemJitter(int jitter,int last) {
+        if (jitter<=0) return 0;
+        int pick=totemRandom.nextInt(jitter+1);
+        if (pick==last) pick=totemRandom.nextInt(jitter+1);
+        return pick;
     }
     private boolean totemIs(Object stack) throws ReflectiveOperationException {
         return stack!=null && !(boolean)totemEmpty.invoke(stack) && totemItem.invoke(stack)==totemValue;
@@ -2423,10 +2864,10 @@ public class WorldBridge {
             totemScreenHandler.get(s)!=h || !totemIs(totemStack.invoke(inv,source)) || !totemPermitted(totemGeneration)) return;
         totemClick.invoke(manager.get(c),sync,source,destination,totemSwap,p);
     }
-    /** Argon AutoInventoryTotem settings: mode, delay ticks, hotbar, slot, auto switch, force, stay-open ticks. */
+    /** Argon AutoInventoryTotem settings: mode, delay ticks, hotbar, slot, auto switch, force, stay-open ticks[, jitter ticks]. */
     public void tickTotem(boolean active,long generation,int[] values,boolean autoOpen) throws ReflectiveOperationException {
         if (!active || stopped) { cancelTotem(); return; }
-        if (values==null || values.length!=7 || values[0]<0 || values[0]>1) throw new IllegalArgumentException("Auto Totem settings");
+        if (values==null || (values.length!=7 && values.length!=8) || values[0]<0 || values[0]>1) throw new IllegalArgumentException("Auto Totem settings");
         prepare(7);
         if (client()==null) return;
         totemGeneration=generation; totemValues=values.clone(); totemAutoOpen=autoOpen;
@@ -2446,7 +2887,7 @@ public class WorldBridge {
         Object inv=totemInventory.invoke(p),s=screen.get(c),h=totemHandler.get(p);
         if (inv==null || h==null) { cancelTotem(); return; }
         if (totemPlayer!=p || totemWorld!=w || totemManager!=m || totemInventoryOwner!=inv) {
-            totemClock=totemCloseClock=-1; totemOpenedScreen=null; totemOpenCooldown=0; totemOwnedClicks=0;
+            totemClock=totemCloseClock=totemOpenClock=-1; totemOpenedScreen=null; totemOpenCooldown=0; totemOwnedClicks=0;
             totemPlayer=p; totemWorld=w; totemManager=m; totemInventoryOwner=inv;
         }
         if (totemOpenCooldown>0) totemOpenCooldown--;
@@ -2465,7 +2906,22 @@ public class WorldBridge {
         boolean offhand=totemIs(totemOffhand.invoke(p));
         boolean needsHotbar=totemNeedsHotbar(inv,hotbar,autoSwitch,force,desired);
         boolean needsWork=totemHasOutside(inv) && (!offhand || needsHotbar);
-        boolean shouldOpen=autoOpen && s==null && !screenIsOwned && totemOpenCooldown==0 && needsWork;
+        int delay=Math.max(0,Math.min(20,values[1]));
+        int stay=Math.max(0,Math.min(20,values[6]));
+        int jitter=values.length>=8 ? Math.max(0,Math.min(8,values[7])) : 0;
+        boolean canAutoOpen=autoOpen && s==null && !screenIsOwned && totemOpenCooldown==0 && needsWork;
+        boolean shouldOpen=false;
+        if (canAutoOpen) {
+            if (totemOpenClock==-1) {
+                int openOffset=totemJitter(jitter,totemLastOpen);
+                totemLastOpen=openOffset;
+                totemOpenClock=openOffset;
+            }
+            if (totemOpenClock>0) totemOpenClock--;
+            else { shouldOpen=true; totemOpenClock=-1; }
+        } else {
+            totemOpenClock=-1;
+        }
         if (shouldOpen) {
             Object fake=totemScreenCtor.newInstance(p);
             if (!totemPermitted(generation)) return;
@@ -2479,8 +2935,6 @@ public class WorldBridge {
             }
         }
         if (!invScreen) { totemClock=-1; totemCloseClock=-1; totemOpenedScreen=null; totemOwnedClicks=0; return; }
-        int delay=Math.max(0,Math.min(20,values[1]));
-        int stay=Math.max(0,Math.min(20,values[6]));
         if (totemScreenHandler.get(s)!=totemHandler.get(p)) {
             if (screenIsOwned) {
                 closeOwnedTotemScreen(c,s,generation,stay,10);
@@ -2488,8 +2942,21 @@ public class WorldBridge {
             }
             return;
         }
-        if (totemClock==-1) totemClock=delay;
-        if (totemCloseClock==-1) totemCloseClock=stay;
+        if (totemClock==-1) {
+            if (jitter>0) {
+                int clickOffset=totemJitter(jitter,totemLastDelay);
+                totemLastDelay=clickOffset;
+                int totalWait=delay+clickOffset;
+                totemClock=totalWait>0 ? totalWait+1 : 0;
+            } else {
+                totemClock=delay;
+            }
+        }
+        if (totemCloseClock==-1) {
+            int closeOffset=totemJitter(jitter,totemLastClose);
+            totemLastClose=closeOffset;
+            totemCloseClock=stay+closeOffset;
+        }
         if (totemClock>0) totemClock--;
         if (autoSwitch) totemSelected.setInt(inv,desired);
         h=totemHandler.get(p);
@@ -2501,7 +2968,13 @@ public class WorldBridge {
                 if (source!=-1) {
                     if (screenIsOwned && totemOwnedClicks>=2) { closeOwnedTotemScreen(c,s,generation,stay,10); return; }
                     if (screenIsOwned) totemOwnedClicks++;
-                    totemClick(c,p,inv,h,source,40); return;
+                    totemClick(c,p,inv,h,source,40);
+                    if (jitter>0) {
+                        int gap=totemJitter(jitter,totemLastGap);
+                        totemLastGap=gap;
+                        if (gap>0) totemClock=gap+1;
+                    }
+                    return;
                 }
             }
             if (hotbar) {
@@ -2514,7 +2987,9 @@ public class WorldBridge {
                         if (selected>=0 && selected<=8) {
                             if (screenIsOwned && totemOwnedClicks>=2) { closeOwnedTotemScreen(c,s,generation,stay,10); return; }
                             if (screenIsOwned) totemOwnedClicks++;
-                            totemClick(c,p,inv,h,source,selected); return;
+                            totemClick(c,p,inv,h,source,selected);
+                            if (jitter>0 && !screenIsOwned) totemClock=-1;
+                            return;
                         }
                     }
                 }
@@ -2526,6 +3001,8 @@ public class WorldBridge {
                     if (totemCloseClock!=0) { totemCloseClock--; return; }
                     closeOwnedTotemScreen(c,s,generation,stay,0);
                 }
+            } else if (jitter>0 && !needsWork) {
+                totemClock=-1;
             }
         }
     }
@@ -2853,7 +3330,7 @@ public class WorldBridge {
         if(!active || auraFailed || stopped) {cancelAura();return new int[]{-1,0,auraFailed?4:0};}
         Object c=client();if(c==null) return new int[]{auraTargetId,auraPhase,auraStatus};
         prepare(8);
-        if(config==null || config.length!=11 || config[0]<0 || config[0]>2 || config[1]<50 || config[1]>300 ||
+        if(config==null || config.length!=11 || config[0]<0 || config[0]>2 || config[1]<0 || config[1]>300 ||
             config[2]<500 || config[2]>3000 || config[3]<0 || config[3]>1000 || config[4]<0 || config[4]>1000 ||
             config[5]<1000 || config[5]>12000 || config[6]<1000 || config[6]>6000 || config[7]<1000 || config[7]>6000 ||
             config[8]<0 || config[8]>36000 || config[9]<0 || config[9]>36000 || config[10]<0 || config[10]>63)
@@ -2878,12 +3355,12 @@ public class WorldBridge {
         boolean changed=false;
         if(selected!=slot) {
             auraOwnedSlot=slot;crystalSelected.setInt(auraInv,slot);crystalSync.invoke(auraManager);
-            auraSwitchReady=now+auraConfig[1]*1_000_000L;changed=true;
+            if(auraConfig[1]>0) { auraSwitchReady=now+tickAlignedNs(auraConfig[1]); changed=true; }
         }
         auraOwnedSlot=slot;
         int tick=auraTicks.getInt(auraPlayer);
         if(auraAimAction!=action || auraAimVictim!=victim || !java.util.Arrays.equals(auraAimBase,base)) {
-            auraAimAction=action;auraAimVictim=victim;auraAimBase=base==null?null:base.clone();auraAimTick=tick;changed=true;
+            auraAimAction=action;auraAimVictim=victim;auraAimBase=base==null?null:base.clone();
         }
         double dx=to[0]-eye[0],dy=to[1]-eye[1],dz=to[2]-eye[2];
         float yaw=(float)(Math.toDegrees(Math.atan2(dz,dx))-90),pitch=(float)-Math.toDegrees(Math.atan2(dy,Math.hypot(dx,dz)));
@@ -3083,8 +3560,8 @@ public class WorldBridge {
         boolean submitted;
         try {submitted=auraService(3,auraTarget,auraTargetId,auraGeneration,auraEpoch)!=0;}
         finally {auraPendingAction=-1;auraPendingVictim=null;auraPendingBase=null;auraPendingAim=null;auraPendingHand=null;}
-        if(action==3) auraBreakReady=now+Math.max(50,auraConfig[4])*1_000_000L;
-        else auraPlaceReady=now+Math.max(50,auraConfig[3])*1_000_000L;
+        if(action==3) auraBreakReady=now+tickAlignedNs(auraConfig[4]);
+        else auraPlaceReady=now+tickAlignedNs(auraConfig[3]);
         if(submitted) {
             auraPhase=action==1?2:action==2?4:6;auraBase=base;auraCrystal=victim;auraDeadline=now+auraConfig[2]*1_000_000L;
             if(action==3) auraBreakAttempts.put(victim,auraBreakAttempts.getOrDefault(victim,0)+1);
@@ -3093,18 +3570,24 @@ public class WorldBridge {
     }
 
     public synchronized void stop() {
+        try { cancelStrafe(); } catch (ReflectiveOperationException ignored) {}
+        strafeActive = false; strafeLeftOwner = strafeRightOwner = null;
+        strafePlayer = strafeWorld = strafeOptions = strafeLeftObj = strafeRightObj = null;
         try { cancelShield(); } catch (ReflectiveOperationException ignored) {}
-        shieldActive=false; shieldClearLease(); shieldPendingTarget=shieldManualOverride=null;
+        shieldActive=false; shieldPendingRestore=null; shieldClearLease();
         try { cancelAura(); } catch (ReflectiveOperationException ignored) {}
         auraActive=false; auraPlayer=auraWorld=auraManager=auraInv=null; auraCycle();
         auraScene=List.of();auraDefenses.clear();auraBreakAttempts.clear();auraRejectedSites.clear();
         safeAnchorTickActive=false;
+        maceSwapTickActive=false;
         cancelTotem();
         legitActive=false; legitFakeUse=false; legitPulses.clear(); legitUseOwner=null; legitPulseMouse=null;
         if (legitEvents != null) try { legitStopEvents.invoke(null,this); } catch (ReflectiveOperationException ignored) {}
         legitEvents=null;
         anchorPlayer=anchorWorld=anchorManager=anchorInv=anchorTarget=anchorSupport=anchorFace=null;
-        anchorUseOwner=null; anchorOwned.clear(); anchorOwnershipWorld=anchorOwnershipPlayer=null; anchorStage=0;
+        anchorUseOwner=anchorPendingRestore=null; anchorOwned.clear(); anchorOwnershipWorld=anchorOwnershipPlayer=null;
+        anchorStage=0; anchorNormalActive=false; anchorInClientTick=false;
+        anchorInteractTick=anchorPendingRestoreInteractTick=-1;
         jumpSeeded = jumpHolding = jumpPending = false;
         jumpPlayer = jumpWorld = jumpOptions = jumpBinding = jumpInput = jumpPreviousSource = null;
         jumpOwner = null;
@@ -3112,6 +3595,7 @@ public class WorldBridge {
         triggerPlayer = triggerWorld = triggerManager = triggerTarget = triggerInv = null;
         triggerCycleSeeded = false; triggerReady = triggerNotBefore = 0;
         stopped = true; sneakOwner = pearlOwner = null; bridgeNonce = pearlNonce = 0;
+        pearlTickActive = false; pearlDone = true; pearlStage = 0; pearlNextAction = 0; pearlGeneration = 0;
         crystalPlayer = crystalWorld = crystalManager = crystalInv = crystalBase = crystalTarget = crystalArea = null;
         crystalOldSlot = crystalOwnedSlot = crystalTargetId = -1; crystalStage = 0;
         crystalUseOwner = null;

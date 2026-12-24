@@ -1,17 +1,17 @@
 // Include the shipping implementation to exercise private input/layout state
 // without adding any test-only switches or entry points to the DLL.
 #include "../src/ui/grim_ui.cpp"
+#include "../src/ui/themes_page.hpp"
 #include "../src/ui/settings_renderer.hpp"
 #include "../src/gui/surface_style.hpp"
 #include "../src/modules/combat/legit_aim_config.hpp"
 #include "../src/ui/keybinds_model.hpp"
-#include "../src/ui/keyboard_layout.hpp"
+
 #include "../src/configs/keybind_profile.hpp"
+#include "../src/configs/configs.hpp"
+#include "../src/configs/cloud.hpp"
 #include "../src/modules/core/public_config.hpp"
 #include "../src/modules/render/arraylist.hpp"
-#include "../src/modules/visual/spotify_hud.hpp"
-#include "../src/modules/visual/target_hud.hpp"
-#include "../src/modules/visual/potion_hud.hpp"
 #include "support/imgui_capture.hpp"
 #include <cassert>
 #include <csignal>
@@ -51,62 +51,58 @@ namespace {
 }
 // Only platform/game services are fixtures; actual GrimUI, widgets, module base,
 // keybind UI, schema renderer, font atlas and Dear ImGui are compiled unchanged.
+namespace configs {
+    snapshot get_snapshot() {
+        snapshot s;
+        s.entries.push_back({1,"Arena","Player","Sample",3,0,"2026-12-21","2026-12-21",true});
+        return s;
+    }
+    bool consume_pending_payload(std::string&,std::string&) { return false; }
+    void refresh() {}
+    void load(int) {}
+    void remove(int) {}
+    void publish(int,const std::string&,const std::string&,const std::string&,const std::string&,int,visibility) {}
+    namespace cloud {
+        std::string submitted;
+        bool signed_in=false;
+        view snapshot() { view result; result.signed_in=signed_in; return result; }
+        std::string recovery_code() { return {}; }
+        void request(action task,std::string code,int) {
+            assert(task==action::restore);
+            submitted=code;
+        }
+    }
+}
 namespace modules {
+    int enabled_module_count() { return 0; }
     const std::vector<module*>& get_modules() { return entries; }
     module* find_module_by_id(const std::string& id) {
         for (auto* entry : entries) if (id == entry->get_id()) return entry;
         return nullptr;
     }
-    std::uintptr_t player_esp::local_skin_texture_id() { return 0; }
-    void player_esp::refresh_local_skin_texture() {}
-    void player_esp::render_overlay() {}
-    void player_esp::on_disable(::cache&) {}
-    void player_esp::on_render_shutdown() {}
-    void player_esp::render_options() {}
     bool arraylist::draw_overlay(ImDrawList*, float, float, bool, overlay_bounds*) { return false; }
-    // The real HUD editor dynamic_casts registry entries to these types. Supply
-    // complete inert virtual tables/RTTI in this fixture, without linking game
-    // overlays, Spotify services or platform hooks into the headless test.
-    void spotify_hud::run(::cache&) {}
-    void spotify_hud::render_overlay() {}
-    void spotify_hud::render_options() {}
-    void spotify_hud::on_enable(::cache&) {}
-    void spotify_hud::on_disable(::cache&) {}
-    void spotify_hud::on_render_shutdown() {}
-    spotify_hud::bounds spotify_hud::get_bounds(float, float) const { return {}; }
-    void spotify_hud::render_hud_preview(ImDrawList*, float, float) {}
-    struct target_hud::runtime {};
-    target_hud::target_hud() : module("target hud", "Visual", "target_hud") {}
-    target_hud::~target_hud() = default;
-    void target_hud::render_overlay() {}
-    void target_hud::render_options() {}
-    void target_hud::on_enable(::cache&) {}
-    void target_hud::on_disable(::cache&) {}
-    target_hud::bounds target_hud::get_bounds(float, float) const { return {}; }
-    void target_hud::render_hud_preview(ImDrawList*, float, float) {}
-    void target_hud::set_placement(float, float, float) {}
-    struct potion_hud::runtime {};
-    potion_hud::potion_hud() : module("potion hud", "Visual", "potion_hud") {}
-    potion_hud::~potion_hud() = default;
-    void potion_hud::render_overlay() {}
-    void potion_hud::render_options() {}
-    potion_hud::bounds potion_hud::get_bounds(float, float) const { return {}; }
-    void potion_hud::render_hud_preview(ImDrawList*, float, float) {}
-    void potion_hud::set_placement(float, float, float) {}
 }
-namespace friends { std::string local_player_name() { return "Player"; } }
+namespace friends {
+    std::string local_player_name() { return "Player"; }
+    std::string status_message() { return {}; }
+    std::vector<std::string> friend_names_snapshot() { return {"Alex"}; }
+    std::vector<server_player> server_players_snapshot() { return {{"Player",true,false},{"Alex",false,true}}; }
+    void add(std::string_view) {}
+    void remove(std::string_view) {}
+}
 namespace gui {
     ImColor get_dynamic_color(int) { return ImColor(155, 69, 255); }
     ImTextureID get_icon_texture(icon_asset) { return nullptr; }
-    void render_theme_selection() { ImGui::TextUnformatted("Appearance fixture"); }
     void request_panic() { should_unload = true; draw = false; }
     int get_last_pressed_key() { return last_key; }
     void reset_last_pressed_key() { last_key = 0; }
 }
+namespace gui::hud_editor {
+    void draw_stat(int index,ImDrawList*,ImVec2,ImVec2,ImVec2& p,ImVec2& s) {p={12,210.f+44.f*(index-2)};s={150,34};}
+}
 namespace gui::ui_state {
     preferences& get_preferences() { return ::preferences; }
     void mark_preferences_dirty() {}
-    void flush_preferences(bool, bool) {}
 }
 
 namespace {
@@ -114,17 +110,17 @@ namespace {
         for (int i = 0; i < count; ++i) {
             ImGui::NewFrame();
             gui::grim::page_callbacks callbacks;
-            callbacks.friends = [] { ++friends_rendered; ImGui::TextUnformatted("Friends fixture"); };
-            callbacks.configs = [] { ++configs_rendered; ImGui::TextUnformatted("Configs fixture"); };
+            callbacks.friends = [] { ++friends_rendered; gui::friends_page::render(true); };
+            callbacks.configs = [] { ++configs_rendered; gui::config_page::render(true); };
             gui::grim::render(ImGui::GetMainViewport(), callbacks);
             ImGui::Render();
         }
     }
-    void click(ImVec2 p) {
+    void click(ImVec2 p, int button=0) {
         auto& io = ImGui::GetIO();
         io.AddMousePosEvent(p.x, p.y); frame(2);
-        io.AddMouseButtonEvent(0, true); frame();
-        io.AddMouseButtonEvent(0, false); frame(3);
+        io.AddMouseButtonEvent(button, true); frame();
+        io.AddMouseButtonEvent(button, false); frame(3);
     }
     void key(ImGuiKey value) {
         ImGui::GetIO().AddKeyEvent(value, true); frame();
@@ -138,19 +134,6 @@ namespace {
             if (window->Active && std::strstr(window->Name,token)) return window;
         assert(false); return nullptr;
     }
-    void select_keyboard_key(int code) {
-        const auto* descriptor = platform::keys::find(code); assert(descriptor);
-        const auto* surface = active_window("##keyboard_layout");
-        const float unit = gui::keyboard_layout::measure(surface->Size.x).unit;
-        const auto origin = active_window("##keyboard_layout")->DC.CursorStartPos;
-        click({origin.x + (descriptor->x + descriptor->w * .5f) * unit,
-            origin.y + (descriptor->y + descriptor->h * .5f) * unit});
-    }
-    void select_binding_row(int index, bool clear = false) {
-        const auto* list = active_window("##module_selection");
-        click({clear ? list->Pos.x + list->Size.x - 16.f : list->Pos.x + 60.f,
-            list->DC.CursorStartPos.y + 24.f + index * 40.f + 18.f});
-    }
 }
 int main(int argc, char** argv)
 {
@@ -163,18 +146,29 @@ int main(int argc, char** argv)
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
     io.DisplaySize = {1600, 900}; io.DeltaTime = 1.f / 60.f; io.IniFilename = nullptr;
-    ImFontConfig font_config;
-    font_config.OversampleH = 3; font_config.OversampleV = 1;
-    // Re-rasterize glyphs for the 2x capture; never enlarge an existing PNG.
-    font_config.RasterizerDensity = capture_dir.empty() ? 1.f : 2.f;
+    auto font_config = gui::typography::font_config();
+    auto icon_config = gui::typography::font_config(true);
     io.DisplayFramebufferScale = capture_dir.empty() ? ImVec2(1,1) : ImVec2(2,2);
-    gui::ui_font = io.Fonts->AddFontFromFileTTF("assets/fonts/Montserrat-SemiBold.ttf", 19.5f, &font_config);
-    gui::ui_bold_font = io.Fonts->AddFontFromFileTTF("assets/fonts/Montserrat-Bold.ttf", 22.5f, &font_config);
+    gui::ui_font = io.Fonts->AddFontFromFileTTF("assets/fonts/Roboto-SemiBold.ttf", 15.f, &font_config);
+    gui::ui_bold_font = io.Fonts->AddFontFromFileTTF("assets/fonts/Roboto-Bold.ttf", 15.f, &font_config);
     static constexpr ImWchar icon_range[]{0xf000, 0xf8ff, 0};
-    gui::icon_font = io.Fonts->AddFontFromFileTTF("assets/fonts/FontAwesome-Free-Solid-900.otf", 20.f, &font_config, icon_range);
-    assert(gui::ui_font && gui::ui_bold_font && gui::icon_font);
+    gui::icon_font = io.Fonts->AddFontFromFileTTF("assets/fonts/FontAwesome-Free-Solid-900.otf", 20.f, &icon_config, icon_range);
+    gui::arraylist_font = io.Fonts->AddFontFromFileTTF("assets/fonts/Roboto-SemiBold.ttf", 20.f, &font_config);
+    assert(gui::ui_font && gui::ui_bold_font && gui::icon_font && gui::arraylist_font);
     io.FontDefault = gui::ui_font;
-    io.Fonts->Build(); io.Fonts->SetTexID(reinterpret_cast<ImTextureID>(1));
+    io.Fonts->TexGlyphPadding = 4;
+    assert(io.Fonts->Build());
+    const auto icon_before = *gui::icon_font->FindGlyph(0xf013);
+    const auto before = *gui::ui_font->FindGlyph('l');
+    assert(gui::typography::build_font_atlas(*io.Fonts, gui::icon_font));
+    const auto after = *gui::ui_font->FindGlyph('l');
+    assert(after.AdvanceX == before.AdvanceX && after.X0 == before.X0-1 && after.X1 == before.X1+1);
+    assert(after.Y0 == before.Y0-1 && after.Y1 == before.Y1+1);
+    assert(after.U0 == before.U0-2*io.Fonts->TexUvScale.x && after.V1 == before.V1+2*io.Fonts->TexUvScale.y);
+    assert(gui::icon_font->FindGlyph(0xf013)->X0 == icon_before.X0);
+    for (auto* face : {gui::ui_font, gui::ui_bold_font, gui::arraylist_font})
+        assert(face->ConfigData->RasterizerDensity == 2.f);
+    io.Fonts->SetTexID(reinterpret_cast<ImTextureID>(1));
     auto& style = ImGui::GetStyle();
     gui::surface_style::configure(style);
     style.WindowPadding = {14,14}; style.ItemSpacing = {10,9}; style.FramePadding = {10,7};
@@ -236,6 +230,35 @@ int main(int argc, char** argv)
     }
     entries.pop_back(); entries.pop_back();
     entries[0]->set_keybind(0); entries[0]->enabled=false;
+    ::preferences.reduce_motion = false;
+    frame();
+    assert(state.entrance>0 && state.entrance<1 && state.page<1);
+    frame(18);
+    assert(state.entrance==1 && state.page==1);
+    auto* animated_shell=active_window("##onestep_console");
+    auto card=active_window("##module_list_scroll")->DC.CursorStartPos;
+    click({card.x+42,card.y+25},1);
+    assert(state.selected==entries[0] && state.panel>0 && state.panel<1);
+    assert(state.card_start>=0 && state.card_origin.x==card.x && state.card_origin.y==card.y);
+    float width=animated_shell->Size.x;
+    frame(3);
+    assert(animated_shell->Size.x>width);
+    frame(18);
+    assert(state.panel==1 && state.card_start<0 && animated_shell->Size.x==1224);
+    key(ImGuiKey_Escape);
+    assert(gui::draw && !state.selected && state.panel>0 && state.panel<1);
+    assert(state.returning==entries[0]);
+    ::preferences.reduce_motion=true;
+    frame();
+    assert(!state.returning && state.panel==0 && animated_shell->Size.x==950);
+    ::preferences.reduce_motion=false;
+    click({card.x+140,card.y+25},1);
+    click({card.x+510,card.y+25},1);
+    assert(state.selected==entries[1] && state.returning==entries[0]);
+    frame(20);
+    assert(!state.returning && state.card_start<0 && state.selected==entries[1]);
+    key(ImGuiKey_Escape);
+    ::preferences.reduce_motion=true;
     frame(3);
     modules::module movement("movement fixture", "Movement"), player("player fixture", "Player"),
         visual("visual fixture", "Visual"), utility("utility fixture", "World");
@@ -244,18 +267,70 @@ int main(int argc, char** argv)
     auto* list_window = active_window("##module_list_scroll");
     const auto first = list_window->DC.CursorStartPos;
     capture(capture_dir,"combat-grid");
-    const ImVec2 toggle{list_window->WorkRect.Max.x-22.f,first.y+28.f+row_height*.5f};
+    const ImVec2 toggle{first.x+48,first.y+28};
     click(toggle);
     assert(entries[0]->enabled);
-    click({first.x+48.f,toggle.y});
+    assert(!state.selected);
+    click(toggle,1);
     assert(state.selected == entries[0] && entries[0]->enabled);
     auto* options = active_window("##inspector_options");
     assert(options->Pos.x >= list_window->Pos.x + list_window->Size.x);
     capture(capture_dir,"combat-settings");
     if (!capture_dir.empty())
         capture_imgui(capture_dir + "/settings-detail.ppm", 2.f, options->Pos, options->Size);
-    click(toggle);
+    click({options->Pos.x+25,options->Pos.y-58});
     assert(!entries[0]->enabled && state.selected == entries[0]);
+    click({options->Pos.x+180,options->Pos.y-22});
+    auto* shortcuts=active_window("##Popup");
+    click({shortcuts->Pos.x+70,shortcuts->Pos.y+107});
+    assert(!gui::capturing_hotkey);
+    click({shortcuts->Pos.x+110,shortcuts->Pos.y+25});
+    assert(gui::capturing_hotkey);
+    last_key=0x75; frame(2);
+    assert(entries[0]->get_keybind()==0x75);
+    click({shortcuts->Pos.x+72,shortcuts->Pos.y+74});
+    frame(18);
+    assert(GImGui->OpenPopupStack.Size == 2);
+    auto* modes_window = GImGui->OpenPopupStack.back().Window;
+    assert(modes_window && (modes_window->Pos.x >= shortcuts->Pos.x+shortcuts->Size.x ||
+        modes_window->Pos.x + modes_window->Size.x <= shortcuts->Pos.x));
+    click({modes_window->Pos.x+48,modes_window->Pos.y+59});
+    assert(entries[0]->bindings()[0].mode == modules::hotkey_mode::hold);
+    assert(GImGui->OpenPopupStack.Size == 1);
+    click({shortcuts->Pos.x+60,shortcuts->Pos.y+112});
+    assert(!entries[0]->bindings()[0].visible);
+    key(ImGuiKey_Escape);frame(3);
+    click({options->Pos.x+180,options->Pos.y-22});
+    shortcuts=active_window("##Popup");
+    click({shortcuts->Pos.x+70,shortcuts->Pos.y+107});
+    click({shortcuts->Pos.x+110,shortcuts->Pos.y+25});
+    last_key=5;frame(2);
+    assert(entries[0]->bindings()[1].code==5);
+    const auto multi=configs::keybind_profile::capture();
+    assert(multi.find("\"hotkeys\"")!=std::string::npos);
+    assert(configs::keybind_profile::capture(false).find("\"hotkeys\"")==std::string::npos);
+    entries[0]->set_keybind(0);
+    assert(configs::keybind_profile::apply(multi));
+    assert(entries[0]->bindings()[1].code==5 && !entries[0]->bindings()[0].visible);
+    key(ImGuiKey_Escape);frame(3);
+    click({options->Pos.x+180,options->Pos.y-22});
+    shortcuts=active_window("##Popup");
+    click({shortcuts->Pos.x+70,shortcuts->Pos.y+66});
+    auto* table=active_window("All Hotkeys");
+    assert(table->Size.x>900);
+    capture(capture_dir,"keybinds-assignment");
+    auto* hotkey_rows=active_window("##hotkey_rows");
+    click({hotkey_rows->Pos.x+hotkey_rows->Size.x-24,hotkey_rows->Pos.y+61});
+    assert(entries[0]->bindings()[1].code==0 && entries[0]->get_keybind()==0x75);
+    click({hotkey_rows->Pos.x+(hotkey_rows->Size.x-44)*.37f,hotkey_rows->Pos.y+19});
+    assert(gui::capturing_hotkey);
+    last_key=2;frame(2);
+    assert(entries[0]->get_keybind()==2);
+
+    click({table->Pos.x+table->Size.x-28,table->Pos.y+26});
+    frame(3);
+    key(ImGuiKey_Escape);frame(3);
+    entries[0]->set_keybind(0);
     owned[0]->extra_rows = 35; frame(3);
     assert(options->ScrollMax.y > 0 && !options->ScrollbarY);
     io.AddMousePosEvent(options->Pos.x + 35.f,options->Pos.y + 85.f); frame(2);
@@ -265,14 +340,15 @@ int main(int argc, char** argv)
     entries[0]->begin_keybind_capture();
     auto nav_click = [&](nav_page page) {
         const auto* shell = active_window("##onestep_console");
-        const float rail = shell->Size.x >= 620.f ? 66.f : 54.f;
-        for (std::size_t i=0;i<std::size(rail_items);++i) {
-            if (rail_items[i].page != page) continue;
-            click({shell->Pos.x+rail*.5f,shell->Pos.y+header_height+14.f+(rail-18.f)*.5f+i*(rail-10.f)});
-            assert(state.current==page);
-            return;
+        if(page==nav_page::configs || page==nav_page::hud || page==nav_page::modules)
+            click({shell->Pos.x+65,shell->Pos.y+(page==nav_page::modules?136.f:page==nav_page::configs?374.f:416.f)});
+        else {
+            click({shell->Pos.x+45,shell->Pos.y+650});
+            auto* menu=active_window("##Popup");
+            const float dy=page==nav_page::friends?0:page==nav_page::keybinds?39:78;
+            click({menu->Pos.x+45,menu->Pos.y+170+dy});
         }
-        assert(false);
+        assert(state.current==page);
     };
     auto check_center = [&] {
         const auto* panel = active_window("##onestep_console");
@@ -282,83 +358,120 @@ int main(int argc, char** argv)
     };
     nav_click(nav_page::configs);
     assert(configs_rendered && !entries[0]->is_keybind_capture_active());
+    auto* login=active_window("cloud_panel");
+    auto origin=login->Pos;
+    click({origin.x+90,origin.y+130});
+    io.AddInputCharactersUTF8("ABCD"); frame(2);
+    key(ImGuiKey_Enter);
+    assert(configs::cloud::submitted.empty());
+    click({origin.x+320,origin.y+130});
+    key(ImGuiKey_End);
+    const auto original_clipboard=io.GetClipboardTextFn;
+    io.GetClipboardTextFn=[](void*) -> const char* {
+        static const std::string sample=" "+std::string(60,'F')+" ";
+        return sample.c_str();
+    };
+    io.AddKeyEvent(ImGuiMod_Ctrl,true); frame();
+    key(ImGuiKey_V);
+    io.AddKeyEvent(ImGuiMod_Ctrl,false); frame(2);
+    io.GetClipboardTextFn=original_clipboard;
+    assert(login->Scroll.x==0 && login->Pos.x==origin.x);
+    key(ImGuiKey_Enter);
+    assert(configs::cloud::submitted=="abcd"+std::string(60,'f'));
     check_center();
+    configs::cloud::signed_in=true;
+    frame(4);
+    auto* library=active_window("##profile_library");
+    assert(gui::config_page::total==1);
+    for(int i=1;i<=4;++i){
+        ::preferences.reduce_motion=i==4;
+        click({library->Pos.x+library->Size.x-10-50*(5.5f-i),library->Pos.y+30});
+        auto* menu=active_window("##Popup");
+        const float initial_y=menu->Pos.y;
+        frame(15);
+        assert(::preferences.reduce_motion ? menu->Pos.y==initial_y : menu->Pos.y>initial_y);
+        assert(menu->ScrollMax.y==0 && menu->Pos.x+menu->Size.x<=io.DisplaySize.x);
+        click({library->Pos.x+15,library->Pos.y+150});
+    }
+    click({library->Pos.x+82,library->Pos.y+134});
+    click({library->Pos.x+140,library->Pos.y+30});
+    assert(gui::config_page::total==1);
+    click({library->Pos.x+82,library->Pos.y+134});
+    assert(gui::config_page::total==0);
     nav_click(nav_page::friends);
     assert(friends_rendered);
+    configs::cloud::signed_in=true;
+    frame(3);
+    assert(active_window("##directory")->ScrollMax.x==0);
+    capture(capture_dir,"friends-table");
+    gui::friends_page::focus_search=true;
+    frame(3);
+    assert(ImGui::GetIO().WantTextInput);
+    configs::cloud::signed_in=false;
+    frame(2);
     check_center();
-    nav_click(nav_page::appearance);
+    auto shell_pos=active_window("##onestep_console")->Pos;
+    click({shell_pos.x+45,shell_pos.y+650});
+    auto account_pos=active_window("##Popup")->Pos;
+    click({account_pos.x+45,account_pos.y+248});
+    auto theme_pos=active_window("##Popup")->Pos;
+    assert(state.current==nav_page::friends && theme_pos.x<shell_pos.x);
+    click({theme_pos.x+228,theme_pos.y+100});
+    auto* picker_window=ImGui::GetTopMostPopupModal();
+    assert(!picker_window);
+    auto picker_pos=ImGui::GetCurrentContext()->OpenPopupStack.back().Window->Pos;
+    click({picker_pos.x+110,picker_pos.y+120});
+    assert(gui::themes_page::colors!=gui::themes_page::defaults);
+    click({theme_pos.x+80,theme_pos.y+45});
+    click({theme_pos.x+127,theme_pos.y+322});
+    assert(gui::themes_page::colors==gui::themes_page::defaults);
+    click({theme_pos.x+226,theme_pos.y+20});
+    ::preferences.reduce_motion=false;
     nav_click(nav_page::hud);
     assert(gui::hud_layout_editor_active);
     capture(capture_dir,"hud-controls");
+    click({66, 227}, ImGuiMouseButton_Right);
+    assert(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
+    capture(capture_dir,"hud-settings");
+    key(ImGuiKey_Escape);
+    assert(gui::hud_layout_editor_active && ImGui::GetCurrentContext()->OpenPopupStack.empty());
+    const int closing_vertices = ImGui::GetForegroundDrawList()->VtxBuffer.Size;
+    assert(closing_vertices > 0);
+    frame(12);
+    assert(ImGui::GetForegroundDrawList()->VtxBuffer.Size < closing_vertices);
+    ::preferences.reduce_motion = true;
+    click({66,227}, ImGuiMouseButton_Right);
+    key(ImGuiKey_Escape);
+    assert(ImGui::GetForegroundDrawList()->VtxBuffer.Size < closing_vertices);
+    ::preferences.reduce_motion = false;
     io.DisplaySize={900,700}; frame(3);
     capture(capture_dir,"hud-controls-narrow");
     key(ImGuiKey_Escape);
     assert(gui::draw && state.current == nav_page::modules && !gui::hud_layout_editor_active);
+    // Reset restores motion. Check the final position after the menu slides in.
+    frame(15);
+    assert(state.entrance==1.f);
     check_center();
+    ::preferences.reduce_motion=true;
     entries.resize(owned.size()); io.DisplaySize={1600,900}; frame(3);
+    entries[0]->set_keybind(0x75);
     nav_click(nav_page::keybinds);
-    capture(capture_dir,"keybinds-keyboard");
-    select_keyboard_key(0x75); // F6
-    const bool was_enabled = entries[0]->enabled;
-    select_binding_row(0);
-    assert(entries[0]->get_keybind() == 0x75 && entries[0]->enabled == was_enabled);
-    select_binding_row(1);
-    assert(entries[1]->get_keybind() == 0x75 && gui::keybinds_model::counts()[0x75] == 2);
-    select_keyboard_key(platform::keys::num_enter);
-    select_binding_row(0);
-    assert(entries[0]->get_keybind() == platform::keys::num_enter && entries[1]->get_keybind() == 0x75);
-    io.AddMousePosEvent(-100,-100); frame(2);
-    capture(capture_dir,"keybinds-assignment");
-    assert(configs::keybind_profile::apply(configs::keybind_profile::capture()));
-    assert(entries[0]->get_keybind() == platform::keys::num_enter);
-    // The visually unified category control must open from either its label
-    // or arrow, and Escape must dismiss the popup without closing the menu.
-    for (float offset : {100.f,12.f}) {
-        const auto* list = active_window("##module_selection");
-        click({list->Pos.x + list->Size.x - offset,list->Pos.y - 23.f});
-        assert(ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
-        key(ImGuiKey_Escape);
-        assert(gui::draw && !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
+    capture(capture_dir,"keybinds-table");
+    auto* rows=active_window("##hotkey_rows");
+    for(int keycode : {1,2,4,5,6,0x2c,platform::keys::num_enter}) {
+        click({rows->Pos.x+(rows->Size.x-44)*.37f,rows->Pos.y+19});
+        assert(gui::capturing_hotkey);
+        last_key=keycode; frame(2);
+        assert(entries[0]->get_keybind()==keycode);
     }
-    // Hit-test every physical position using the shipping UI, not just the
-    // layout model. All assignable keys must reach the same real module field.
-    for (const auto& keyboard_key : platform::keys::keyboard) {
-        select_keyboard_key(keyboard_key.code);
-        const int previous_binding = entries[0]->get_keybind();
-        select_binding_row(0);
-        if (platform::keys::assignable(keyboard_key.code))
-            assert(entries[0]->get_keybind() == keyboard_key.code);
-        else assert(entries[0]->get_keybind() == previous_binding);
-        assert(entries[0]->enabled == was_enabled);
-    }
-    select_keyboard_key(platform::keys::num_enter); select_binding_row(0);
-    assert(entries[0]->get_keybind() == platform::keys::num_enter);
-    auto* module_list = active_window("##module_selection");
-    assert(module_list->ScrollMax.y > 0.f && !module_list->ScrollbarY);
-    io.AddMousePosEvent(module_list->Pos.x + 50.f,module_list->Pos.y + 70.f); frame(2);
-    io.AddMouseWheelEvent(0,-3); frame(4); assert(module_list->Scroll.y > 0.f);
-    io.AddMouseWheelEvent(0,100); frame(4); assert(module_list->Scroll.y == 0.f);
-    select_keyboard_key(0x23); // Reserved End: assignment blocked, clear remains usable.
-    select_binding_row(0); assert(entries[0]->get_keybind() == platform::keys::num_enter);
-    select_binding_row(0,true); assert(entries[0]->get_keybind() == 0);
-    entries[0]->set_keybind(0x23); frame(2); select_binding_row(0);
-    assert(entries[0]->get_keybind() == 0); // Remove an imported reserved binding.
-    select_keyboard_key('H');
-    auto* selection_list = active_window("##module_selection");
-    // Clicking the trailing magnifier focuses the same real search field.
-    click({selection_list->Pos.x + selection_list->Size.x - 190.f,selection_list->Pos.y - 23.f});
-    assert(ImGui::GetActiveID() == active_window("##keybind_picker")->GetID("##module_search"));
-    io.AddInputCharactersUTF8("shield"); frame(3);
-    assert(active_window("##module_selection")->ContentSize.y < 100.f);
-    select_binding_row(0); assert(entries.back()->get_keybind() == 'H');
-    assert(state.search[0] == 0); // Not the unrelated sidebar search field.
-    // All keyboard rectangles stay inside the surface after viewport changes.
     for (ImVec2 viewport : {ImVec2(1024,720),ImVec2(900,700),ImVec2(1600,900)}) {
         io.DisplaySize = viewport; frame(4);
-        const auto* surface = active_window("##keybind_picker");
-        assert(surface->ScrollMax.x == 0.f && surface->Pos.x + surface->Size.x <= viewport.x);
+        const auto* surface = active_window("##hotkey_rows");
+        assert(surface->Pos.x + surface->Size.x <= viewport.x);
     }
-    entries[0]->set_keybind(0); frame(2);
+    const float assigned_height = active_window("##hotkey_rows")->ContentSize.y;
+    entries[0]->set_keybind(0); frame(3);
+    assert(active_window("##hotkey_rows")->ContentSize.y < assigned_height);
     nav_click(nav_page::modules);
     io.DisplaySize = {1280,720}; frame(4);
     capture(capture_dir, "combat-1280");
@@ -366,7 +479,22 @@ int main(int argc, char** argv)
     auto* saved_bold = gui::ui_bold_font;
     gui::ui_bold_font = nullptr; frame(); gui::ui_bold_font = saved_bold;
     clear_search(); state.focus_search = true; frame(3);
-    io.AddInputCharactersUTF8("shield"); frame(3);
+    // Deliver one character per frame, including a selection that disappears
+    // when the query changes. A single paste misses these transitions.
+    io.AddInputCharactersUTF8("a"); frame(2);
+    assert(state.search_active && search_results().size()>1);
+    key(ImGuiKey_DownArrow);
+    assert(state.search_selection==1);
+    io.AddInputCharactersUTF8("zz"); frame(2);
+    assert(search_results().empty() && state.search_selection==0);
+    key(ImGuiKey_Backspace); key(ImGuiKey_Backspace); key(ImGuiKey_Backspace);
+    assert(!state.search[0]);
+    for(const char* letter : {"s","h","i","e","l","d"}){
+        io.AddInputCharactersUTF8(letter); frame(2);
+        assert(state.search_active && !search_results().empty());
+    }
+    key(ImGuiKey_Tab);
+    assert(std::string(state.search)==entries.back()->get_name());
     assert(search_results().size() == 1);
     key(ImGuiKey_Enter);
     assert(state.selected == entries.back() && !state.search[0]);
@@ -387,6 +515,87 @@ int main(int argc, char** argv)
     assert(!std::filesystem::exists(profile_path));
     for (const auto* window : GImGui->Windows)
         assert(!window->Active || !std::strstr(window->Name, "Save keybinds locally?"));
+    // The value follows input immediately while the white thumb eases towards it.
+    ::preferences.reduce_motion = false;
+    io.DeltaTime = 1.f / 144.f;
+    gui::workspace_style::tab_highlight highlight;
+    auto tab_frame = [&](float left, float right, bool instant=false) {
+        ImGui::NewFrame();
+        ImGui::Begin("##tab_motion_test");
+        highlight.draw({20,20},left,right,instant);
+        ImGui::End();
+        ImGui::Render();
+        return highlight.edges;
+    };
+    assert(tab_frame(2,98).x == 2);
+    for (int i=0; i<8; ++i) tab_frame(102,228);
+    const auto mid = highlight.edges;
+    assert(mid.x>2 && mid.x<102 && mid.y>98 && mid.y<228);
+    const auto reversed = tab_frame(2,98);
+    assert(reversed.x>2 && reversed.x<mid.x);
+    for (int i=0; i<32; ++i) tab_frame(2,98);
+    assert(highlight.edges.x==2 && highlight.edges.y==98);
+    assert(tab_frame(102,228,true).x==102);
+    int slider = 0, preset = 0;
+    float check_y = 0.f;
+    auto controls = [&] {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0,0});
+        ImGui::SetNextWindowSize({260,260});
+        ImGui::Begin("##controls_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        ImGui::SetCursorScreenPos({20,20});
+        auto* draw = ImGui::GetWindowDrawList();
+        const int first = draw->VtxBuffer.Size;
+        gui::option_slider("Size", &slider, 0, 100);
+        float thumb = 0;
+        for (int i = first; i < draw->VtxBuffer.Size; ++i) {
+            const auto& vertex = draw->VtxBuffer[i];
+            if (vertex.col == IM_COL32_WHITE && vertex.pos.y > 50)
+                thumb = std::max(thumb, vertex.pos.x);
+        }
+        ImGui::SetCursorScreenPos({20,90});
+        const gui::settings::preset_option choices[]{
+            {"Clean 2D", nullptr, preset == 0}, {"Corner", nullptr, preset == 1},
+            {"Full Info", nullptr, preset == 2}
+        };
+        const int list_start = draw->VtxBuffer.Size;
+        const int chosen = gui::settings::render_presets(choices);
+        check_y = 0.f;
+        for (int i = list_start; i < draw->VtxBuffer.Size; ++i) {
+            const auto& vertex = draw->VtxBuffer[i];
+            if (vertex.col == IM_COL32_WHITE && vertex.pos.x < 50 && vertex.pos.y > 128)
+                check_y = std::max(check_y, vertex.pos.y);
+        }
+        if (chosen >= 0) preset = chosen;
+        ImGui::End();
+        ImGui::Render();
+        return thumb;
+    };
+    io.AddMousePosEvent(30,60); controls(); controls();
+    io.AddMouseButtonEvent(0,true);
+    const float initial = controls();
+    io.AddMousePosEvent(190,60);
+    const float moving = controls();
+    assert(slider > 65 && moving > initial && moving < 185);
+    for (int i = 0; i < 15; ++i) controls();
+    assert(controls() > 190);
+    io.AddMouseButtonEvent(0,false); controls();
+    const float first_row = check_y;
+    io.AddMousePosEvent(90,166); controls();
+    io.AddMouseButtonEvent(0,true); controls();
+    io.AddMouseButtonEvent(0,false); controls();
+    assert(preset == 1 && first_row > 128);
+    for (int i = 0; i < 5; ++i) controls();
+    assert(check_y > first_row && check_y < first_row + 25.f);
+    const float midway = check_y;
+    preset = 2; controls();
+    assert(check_y > midway && check_y < first_row + 25.f);
+    for (int i = 0; i < 60; ++i) controls();
+    assert(std::abs(check_y - first_row - 50.f) < .1f);
+    ::preferences.reduce_motion = true;
+    preset = 1; controls();
+    assert(std::abs(check_y - first_row - 25.f) < .1f);
+    capture(capture_dir,"preset-controls");
     ImGui::DestroyContext();
     std::cout << "PASS: OneStep console, inspector, navigation, keybinds, search, profiles, scrolling, Escape and reset\n";
 }

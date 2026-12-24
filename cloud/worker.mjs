@@ -14,7 +14,18 @@ function validBindings(keys) {
   const seen = new Set();
   for (const entry of keys.modules) {
     if (!text(entry?.id,128) || !entry.id || seen.has(entry.id) ||
-        Object.keys(entry).length !== 2 || !vk(entry.keybind)) return false;
+        Object.keys(entry).length !== (entry.hotkeys === undefined ? 2 : 3) || !vk(entry.keybind)) return false;
+    if (entry.hotkeys !== undefined) {
+      if (!Array.isArray(entry.hotkeys) || !entry.hotkeys.length || entry.hotkeys.length > 4 ||
+          (entry.hotkeys[0] & 511) !== entry.keybind) return false;
+      const codes = new Set();
+      for (const bits of entry.hotkeys) {
+        const code = bits & 511;
+        if (!Number.isInteger(bits) || bits < 1 || bits > 8191 || ((bits >> 9) & 3) > 2 ||
+            !vk(code) || [0,27,35,45,91,92].includes(code) || codes.has(code)) return false;
+        codes.add(code);
+      }
+    }
     seen.add(entry.id);
   }
   return true;
@@ -63,7 +74,23 @@ async function handle(req, env) {
   const query = (sql,...args) => env.DB.prepare(sql).bind(owner,...args).first();
   if (path === "/v1/profile" && method === "GET") {
     const row = await query("SELECT revision,body FROM profiles WHERE owner=?");
-    return row ? reply(row) : problem(404);
+    return row ? reply({...row,hotkey_version:1}) : reply({error:404,hotkey_version:1},404);
+  }
+  const community = /^\/v1\/community\/(0|[1-9]\d{0,9})$/.exec(path);
+  if (community && method === "GET") {
+    if (!await query("SELECT 1 FROM profiles WHERE owner=?")) return problem(404);
+    const page = Number(community[1]);
+    if (page > 1000000) return problem(400);
+    const {results} = await env.DB.prepare(`
+      SELECT s.code, json_extract(j.value,'$.name') AS name,
+             json_extract(j.value,'$.description') AS description
+      FROM (SELECT rowid AS seq,code,owner,config_id FROM shares WHERE listed=1
+            ORDER BY rowid DESC LIMIT 21 OFFSET ?) s
+      JOIN profiles p ON p.owner=s.owner, json_each(p.body,'$.configs') j
+      WHERE json_extract(j.value,'$.id')=s.config_id
+      ORDER BY s.seq DESC
+    `).bind(page * 20).all();
+    return reply({entries:results});
   }
   const share = /^\/v1\/share\/([1-9]\d{0,9})$/.exec(path);
   if (share && method === "DELETE") {
@@ -73,11 +100,11 @@ async function handle(req, env) {
   const tag = req.headers.get("If-Match");
   if (!/^"(0|[1-9]\d{0,8})"$/.test(tag)) return problem(428);
   const rev = Number(tag.slice(1,-1));
-  if (share && method === "POST") {
-    const id = Number(share[1]);
+  if ((share || community) && method === "POST") {
+    const id = Number((share || community)[1]);
     const result = await env.DB.prepare(
-      "INSERT INTO shares(owner,config_id,code) SELECT owner,?,? FROM profiles WHERE owner=? AND revision=? AND EXISTS (SELECT 1 FROM json_each(body,'$.configs') WHERE json_extract(value,'$.id')=?) ON CONFLICT(owner,config_id) DO UPDATE SET code=excluded.code RETURNING code"
-    ).bind(id,crypto.randomUUID().replaceAll("-",""),owner,rev,id).first();
+      "INSERT INTO shares(owner,config_id,code,listed) SELECT owner,?,?,? FROM profiles WHERE owner=? AND revision=? AND EXISTS (SELECT 1 FROM json_each(body,'$.configs') WHERE json_extract(value,'$.id')=?) ON CONFLICT(owner,config_id) DO UPDATE SET code=excluded.code,listed=excluded.listed RETURNING code"
+    ).bind(id,crypto.randomUUID().replaceAll("-",""),community ? 1 : 0,owner,rev,id).first();
     return result ? reply(result) : problem(409);
   }
   if (path !== "/v1/profile" || method !== "PUT") return problem(404);

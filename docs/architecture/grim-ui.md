@@ -1,143 +1,62 @@
-# GrimUI, HUD ve Keybinds
+# GrimUI, tema, HUD ve Keybinds
 
-Güncel giriş `src/gui/gui.cpp` → `gui::grim::render` →
-`src/ui/grim_ui.cpp` şeklindedir. `src/gui/` platform/render altyapısını ve ortak
-kontrolleri; `src/ui/` uygulama sayfalarını yönetir. İki dizin de aktiftir.
+Giriş yolu `src/gui/gui.cpp` → `gui::grim::render` → `src/ui/grim_ui.cpp`. Arayüz Dear ImGui/OpenGL üzerinde çizilir. Ortak fontlar Roboto SemiBold (600), Roboto Bold (700) ve Font Awesome'dır.
 
-## Menü ve modül kartları
+## Ana menü
 
-- Features ve Other aynı ana pencereyi kullanır; normal boyut 960×620'dir.
-  Kategori/arama/HUD geçişi konumu değiştirmez. Sürükleme ekrana sınırlıdır;
-  odak kaybında durur, küçültülmüş pencere konumu ezmez.
-- Modüller registry sırasıyla soldan sağa iki sütuna dizilir; dar alanda tek
-  sütuna geçer. Kart yüksekliği artık sarılan ad/açıklamadan hesaplanır:
-  17 px başlık ve 14 px açıklama kullanılır. Eski sabit 62 px ölçüsü güncel değildir.
-- Ayarı olan kart sağdaki ayrı ayar panelini seçer; ana pencere yer değiştirmez.
-  Yer daralırsa panel ana pencerenin sağ tarafına bindirilir.
-  Oyuncu önizlemesi yalnızca yeterli alan varsa gösterilir.
-- Kart üzerinde dişli veya toggle yoktur. Enabled, ayar panelinde Keybind'in
-  üstündedir ve tam satır hover zemini çizmez. Etkin ad tema rengini kullanır;
-  seçili kart çerçevesi Reduce Motion kapalıysa animasyonludur.
-- Full Bright gibi keybind dışında kontrolü olmayan kartlar doğrudan açılır/
-  kapanır. No Jump Delay/Fast Stop'un açıklama-only panelleri de bu kapsamdadır.
-  Click GUI/Friends Manager'ın özel kontrolleri korunur. Self Destruct anlık unload'dur.
-  Arama/Enter ile seçim aynı davranışı uygular.
-- Ayar panelinin hit-test alanı ayrıdır; modüle özgü child ID'si kaydırma
-  konumunu ayırır. Kart/metin/filtre ölçümleri uygun anahtarla önbelleklenir;
-  görünmeyen kartlar çizilmez. Modül ID/kategori/config alanları değiştirilmez.
-- Arayüz İngilizcedir. Eski `language` tercihi yok sayılır; Unicode kullanıcı
-  metni korunur. Listeler çubuksuz kayar; taşan native popup'larda geçerli
-  scrollbar ölçüsü tutulması gerekir.
+Merkezlenen ana kabuk uygun ekran alanında en fazla 950×680 birimdir. Modül ayar paneli için geniş ekranda ek alan ayrılır; dar ekranda içerik mevcut kabuğa uyarlanır. Modül kartları iki sütun, dar alanda tek sütun halinde gösterilir.
 
-## Arama, profil ve giriş sahipliği
-
-ESC önce açık arama/popup/onayı kapatır; sonra ana menüyü kapatır.
-Eski keybind yakalayıcısında ESC atamayı siler, menüyü kapatmaz.
-HUD yerleştirmede ESC menüye döner. Kapatma ESC'sinin tekrarı oyuna iletilmez.
-
-Menü açılışında vanilla tuş/kuyruk durumu nötrlenir, fare kilidi bırakılır.
-Açık menü oyun girdisini engeller; fiziksel tuşlara sentetik bırakma gönderilmez.
-Kapanışta kilit yalnızca aynı dünya/oyuncu etkinse, oyun odaktaysa ve başka
-Minecraft ekranı yoksa geri alınır. Alt+Tab/Windows pencereye iletilir;
-arka plan girdileri ve dönüşte önceden basılı tuşlar yeni basış sayılmaz.
-
-## Other sayfaları
-
-| Sayfa | Kapsam |
+| Sayfa | Kullanım |
 | --- | --- |
-| Friends | Mevcut orta tık ayarı, Name/Server players seçimi, ekleme/çıkarma; arkadaş listesi oturumluk kalır. Yarıçap/ESP override eklenmedi. |
-| Configs | İsim yazılınca aşağı açılan oluşturma alanı; My Configs/Public Configs/Favourites, yükle/güncelle/sil ve onaylar. İndirme/modül sayacı yoktur. |
-| Themes | Sekiz vurgu paleti, klasik/hazır/özel menü arka planları; yoğunluk ve karartma. |
-| Hud | Watermark/ArrayList/Target HUD Scale, sabit Spotify ölçeği ve tek Edit girişi; modüllerin diğer ayarları mevcut kategoridedir. |
-| Keybinds | Etkileşimli ANSI klavye ve gerçek modül atamaları. |
+| Modules | Combat, Movement, Player, Visuals ve Client kategorileri. Sol tık etkinliği değiştirir; sağ tık ayar panelini açar. |
+| Configs | My Configs, Favourite Configs, Public Configs. Sıralama, oluşturma, paylaşım, içe aktarma ve hesap işlemleri. Büyüteç, Ctrl+F ve `/` modül aramasını açar. |
+| Keybinds | Klavye ve fare atamalarını inceleme/düzenleme. |
+| Hud | Watermark, ArrayList, FPS/BPS ve Coordinates öğelerini yerleştirme. |
+| Friends | Kayıtlı arkadaşlar ve sunucu oyuncuları. |
 
-HUD yerleştirme Grid/Snap, Alt ile serbest sürükleme, oklar/Shift, Ctrl+Z,
-Undo/Reset ve yerel kaydı korur. Kontroller dar alanda küçülmek yerine alt satıra geçer.
-Spotify logosu kullanıcı PNG'sinin özgün saydamlığını/renklerini korur;
-eski SVG/mesh araçları kullanılmayan kaynak referanslarıdır, bu temizlikte silinmez.
+Arama kutusu tek renkli bir yüzey kullanır. Sonuç listesi modül kayıtlarından gelir; klavye ile sonuç seçilebilir. Kartın sağ tıkla ayar paneline taşınışı ve sayfa geçişleri Reduce motion seçeneğinde sadeleşir. Ayar kontrolleri modül şemalarından çizilir.
 
-Menü arka planları: Classic, Citadel, Candy Dusk, Nebula, Aurora ve Custom image.
-PNG/JPG içe aktarma 16 MB, kenar başına 8192 ve toplam 16 megapiksel ile sınırlıdır.
-Görüntü oranı korunarak ortadan kırpılır. Yerel kopya
-`%LOCALAPPDATA%/onestep/menu-background.image` içindedir; kaynak dosya değişmez.
-Seçim UI tercihlerine aittir, public config'e eklenmez. Kayıp görselde klasik
-zemin kullanılır. Disk yazımı son değişiklikten sonra bekler; hata her karede denenmez.
+## Themes ve renk seçici
 
-## Keybinds
+Sol bölümdeki profil/hesap düğmesinden **Themes** seçilir. Aynı menü Backdrop blur, Reduce motion, Friends, Keybinds, Menu Keybind ve Self Destruct işlemlerini içerir.
 
-104 gerçek ImGui hit target'ı vardır: F1–F12, ANSI ana blok, navigation/arrows ve
-ayrı numpad. Geometri `platform/input/key_codes.hpp`, okunabilir legend/ölçü
-`ui/keyboard_layout.hpp` içindedir. Dar pencerede en az 29 birimlik tuşlar
-korunur; yalnızca klavye yatay kayar. Harf/rakam 15 px, diğer etiketler 12.5 px;
-tam ad tooltip'te görünür. Statik klavye resmi kullanılmaz.
+| Renk kanalı | Varsayılan RGB | Opaklık |
+| --- | --- | --- |
+| Accent Color | `#9746FF` | %100 |
+| Text Color | `#FFFFFF` | %100 |
+| Icon Color | `#FFFFFF` | %100 |
+| Background Color | `#0A0A0C` | yaklaşık %76 |
+| Secondary Background | `#18181C` | yaklaşık %86 |
 
-Tuş seçilince altında aranabilir/kaydırılabilir modül listesi açılır.
-Modüller registry'den dinamik gelir; sunum kategorileri menüyle ortaktır:
-Movement/Player/World, Misc'te birleşir. Friends yönetim grubu ve sabit Right
-Shift kullanan Click GUI atama listesinde yoktur. Ek ayarı olmayan modüller
-desteklenir; ayar sayısı keybind yeteneğini belirlemez.
+Her satır kendi renk seçicisini açar. Seçicide HSV alanı, hue ve alpha çubukları, HEX/RGB girişleri, yüzde opaklık, Reset ve dokuz renk örneği bulunur. Artı düğmesi örnek rengi ekler. Themes panelindeki artı düğmesi mevcut beş rengi oturumluk palet olarak saklar (varsayılanla birlikte en çok yedi palet); noktalardan tekrar uygulanır. Renkler menüde anında güncellenir.
 
-Satıra tıklamak atar/taşır; aynı tuştaki satıra tekrar tıklamak kaldırır.
-X mevcut mouse/legacy bağını da temizler. Seçili/atanmış/hover durumları tema
-rengiyle ayrılır; çoklu atamalar başlıkta ve satırlarda görünür.
-Aynı tuşun yükselen kenarı mevcut sistemde tüm atanmış modülleri tetikler;
-atama işlemi modülün enabled durumunu değiştirmez. Aramanın sağındaki büyüteç
-odağı aynı alana verir; kategori etiketi/oku tek zemindir. Başarı yazısı gizlidir,
-kayıt hatası görünürdür. Reduce Motion tüm sayfa geçişlerine uygulanır.
+Uygulama `src/ui/themes_page.cpp` ve `themes_page.hpp` içindedir. Renk, palet, Reduce motion, blur ve HUD yerleşimi oturumluk UI durumudur. `src/gui/ui_state.cpp` bu tercihleri bellekte normalleştirir.
 
-Ayrılmış tuşlar seçilip incelenebilir ama yeni atama alamaz:
+## Blok seçimi ve tuş menüleri
 
-- ESC: yakalayıcı temizleme veya menü kapatma.
-- Insert: sabit menü kısayolu.
-- End: acil unload; Windows tuşları: işletim sistemi.
+Block ESP ve Xray ayarlarında **Blocks** satırı seçili blok sayısını gösterir. Satıra tıklayınca açılan panelde **Search blocks** ile arama yapın. **All** tüm blokları, **Selected** yalnızca seçilenleri gösterir. Bir simgeye tıklamak o bloğun seçimini değiştirir. Çöp kutusu, arama filtresi açıkken de tüm seçimi temizler.
 
-Eski/import edilmiş ayrılmış atamalar zorla göç ettirilmez; temizlenebilir.
+Tuş düzenleyicisinde **Mode** menüsü boş alana göre sağda veya solda açılır. **Toggle**, **Hold**, **Set On** ve **Set Off** seçeneklerinden birini seçince tuş düzenleyicisi açık kalır. Blok ve tuş panelleri Themes ile aynı açılış hareketini kullanır. **Reduce motion** bu geçişleri kapatır.
 
-## Keybind uyumluluğu ve kayıt
+## HUD ve giriş
 
-Tüm yazmalar mevcut `modules::module::set_keybind` alanına gider;
-`module_loop` / `key_edge` tek tetikleme motorudur. Atomic değer ve revision
-yalnızca eşzamanlı örnekleme/kaydetmeye hizmet eder. Menüde yazmak, kapatırken
-basılı tutmak veya basılı tuşu yeniden atamak fazladan tetikleme üretmemelidir.
+HUD editöründe Watermark, ArrayList, FPS/BPS ve Coordinates ayrı ayrı yönetilir. ClickGUI açıldığında oyun içi göstergeler gizlenir. HUD sayfasında öğeyi sol tuşla sürükleyin. Sağ tıkla açılan panelden boyutu ayarlayabilir, konum ve boyutu sıfırlayabilir veya Remove ile göstergeyi gizleyebilirsiniz. Gizli öğeler editörde soluk görünür. Sağ tıklayıp Show on HUD ile geri getirebilirsiniz. ArrayList panelinde ayrıca arka plan opaklığı, tuş etiketleri ve metin gölgesi bulunur. Esc önce paneli, ardından editörü kapatır. Alt çubukta Undo, Options ve Done bulunur. Options içinden ızgarayı ve kenara hizalamayı değiştirebilir veya tüm yerleşimi sıfırlayabilirsiniz.
 
-Eski Windows VK 0–255 değerleri değişmez; **269 (0x10d)** numpad Enter'ı
-E0 1C ile ana Enter 1C'den ayıran tek ek değerdir. NumLock kapalı keypad ile
-navigation scan'leri de ayrılır; numpad 1, End unload'u üretmez.
-Etiketler ANSI US yerleşimidir; otomatik OS dil algılama değildir.
-Aynı adlandırma eski yakalayıcı ve HUD keybind etiketlerinde kullanılır.
+Menü açıkken oyun girişlerinin sahipliği GUI'ye geçer. ESC popup/arama/HUD durumunu kapatır ve uygun durumda menüyü kapatır. Odak kaybı ve oturum değişimi eski girişlerin yeniden uygulanmasını önleyen yaşam döngüsü kontrollerini kullanır.
 
-Public config'in `modules/id/enabled/keybind/settings` biçimi korunur.
-**Eski DLL'ler 269 içeren config'i reddedebilir**; eski build'e paylaşmadan
-önce bu bağı kaldır veya güncel DLL kullan. Yerel binding-only export/apply aynı
-JSON parser ve stable ID'leri kullanır; gameplay ayarı veya enabled yüklemez.
+## Keybinds ve config
 
-Modül ve menü tuşları özel bulut hesabından yüklenir. Tuş değişiklikleri
-arka planda eşitlenir. Cihazda profil, arkadaş listesi veya tuş dosyası
-saklanmaz. Paylaşım kodları kişisel tuş atamalarını içermez.
+Varsayılan menü kısayolu Insert; profil menüsündeki Menu Keybind üzerinden değiştirilebilir. ESC, Insert, End ve Windows tuşları standart modül atamalarında ayrılmıştır. End acil unload kısayoludur. Numpad Enter ayrı 269 (0x10D) kodunu kullanır.
 
-## Temizlik ve uyumluluk
+Klavye hit target'ları ve etiketleri `src/platform/input/key_codes.hpp` ile `src/ui/keyboard_layout.hpp` üzerinden çizilir. Modüller registry'den dinamik alınır. Atama verileri `src/modules/core/module.hpp`, tetikleme `src/app/module_loop.cpp`, hesap senkronizasyonu `src/configs/keybind_profile.cpp` ile yönetilir. Toggle, Hold, Set On ve Set Off davranışları desteklenir; modül başına dört atama yuvası vardır. Özel bulut tuş profili modül binding'lerini ve menü tuşunu saklar; paylaşılan config kişisel kısayolları taşımaz.
 
-## Doğrulama
+## İlgili kontroller
 
 ```sh
-python scripts/Test-Infrastructure.py
-python scripts/Test-Offline.py --jobs 2
 python scripts/Test-GrimUI.py
-python scripts/Test-GrimUI.py --preview-dir out/ui-preview
-git diff --check
+python scripts/Test-Offline.py --minecraft-version 1.21.11 --jobs 2
 ```
 
-Önizlemeler gerçek ImGui üçgenleri/font atlasından 2× yoğunlukla rasterize edilir;
-eski görsel büyütülüp keskinleştirilmez. Pillow yalnızca opsiyonel PNG export içindir.
-Çıktılar ignored `out/` altında kalır; uygulamaya bağımlılık eklenmez.
-**Bunlar oyun içi ekran görüntüsü değildir.** Windows linking, Win32 giriş
-teslimi, OpenGL, dosya seçicisi ve Minecraft davranışı ayrıca doğrulanmalıdır.
+Fixture kontrolleri gerçek Minecraft render, fiziksel tuş ve farklı pencere boyutlarındaki canlı kabulün yanında kullanılır.
 
-
-## 21 Kasım 2026 arayüz düzeltmeleri
-
-- **Self Destruct açıklaması:** `src/gui/module_descriptions.hpp` büyük/küçük harf duyarsız eşleştirme kullanır; kart artık `"Close the client"` açıklamasını gösterir ve aramada eşleşir.
-- **Click GUI ve ArrayList:** `Click GUI` ayar panelindeki işlevsiz `Enabled` anahtarı kaldırıldı; `click_gui`, `notifications` ve `panic` modülleri oyun içi `ArrayList` listesinden hariç tutuldu.
-- **Özel arka plan okunurluğu:** Parlak/özel menü arka planı aktifken sayfa başlığı ve alt başlık altına koyu cam bant (scrim) ve kırpma alanı (`clip`) eklenir.
-- **Sidebar ve logo hizalaması:** `FEATURES` / `OTHER` bölümü kaydırılabilir alt pencere içine alınarak kısa pencerelerde `Keybinds` ↔ `Search` çakışması engellendi; `v1.0` etiketi kask ikonu sınırına hizalandı ve arama büyüteci dikey merkeze oturtuldu.
-- **Player ESP önizleme ve tema kaydırıcısı:** `"Drag to rotate"` kapsülü `"4.2m"` etiketinden ayrıldı; alt 3 bilgi kutusu 72 px genişlik ve `clip` ile taşmaya karşı korundu; `Themes → Menu background` kaydırıcı başlıklarına kırpma ve dikey nefes payı eklendi.
+[Cloud kullanımı](../../cloud/README.md) · [Katalog](../modules/overview.md)

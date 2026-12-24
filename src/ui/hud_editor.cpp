@@ -2,9 +2,11 @@
 #define NOMINMAX
 #endif
 #include "hud_editor.hpp"
+#include "themes_page.hpp"
 #include "hud_editor_layout.hpp"
 #include "workspace_style.hpp"
 #include "../gui/gui.hpp"
+#include "../gui/widgets.hpp"
 #include "../gui/hud_settings.hpp"
 #include "../gui/ui_state.hpp"
 #include "../gui/ui_typography.hpp"
@@ -12,9 +14,6 @@
 #include "../gui/watermark_draw.hpp"
 #include "../modules/core/module_registry.hpp"
 #include "../modules/render/arraylist.hpp"
-#include "../modules/visual/spotify_hud.hpp"
-#include "../modules/visual/target_hud.hpp"
-#include "../modules/visual/potion_hud.hpp"
 #include <algorithm>
 #include <array>
 #include <cfloat>
@@ -27,43 +26,27 @@ namespace
     namespace layout = gui::hud_editor_layout;
     namespace ws = gui::workspace_style;
 
-    constexpr int overlay_count = 5;
+    using gui::ui_state::performance;
+    using gui::ui_state::overlay_count;
     using snapshot = std::array<gui::ui_state::hud_placement, overlay_count>;
-    constexpr const char* ids[] = { "watermark", "arraylist", "spotify_hud", "target_hud", "potion_hud" };
-    constexpr const char* names[] = { "Watermark", "ArrayList", "Spotify", "Target HUD", "Potion HUD" };
+    constexpr const char* ids[] = { "watermark", "arraylist", "performance", "coordinates" };
+    constexpr const char* names[] = { "Watermark", "ArrayList", "FPS/BPS", "Coordinates" };
     int selected = 0, dragging = -1;
     bool grid = false, snap = true, restored = false;
     ImVec2 drag_offset{};
-    std::vector<snapshot> history;
-
-    modules::spotify_hud* spotify_module()
+    struct edit_state
     {
-        return dynamic_cast<modules::spotify_hud*>(modules::find_module_by_id(ids[2]));
-    }
-    modules::target_hud* target_module()
-    {
-        return dynamic_cast<modules::target_hud*>(modules::find_module_by_id(ids[3]));
-    }
-    modules::potion_hud* potion_module()
-    {
-        return dynamic_cast<modules::potion_hud*>(modules::find_module_by_id(ids[4]));
-    }
+        snapshot layout;
+        module_settings::arraylist list;
+    };
+    std::vector<edit_state> history;
+    constexpr const char* settings_id = "##hud_item_settings";
 
     snapshot capture()
     {
-        snapshot result{{ {gui::hud_pos_x, gui::hud_pos_y, gui::hud_scale},
-            {gui::arraylist_pos_x, gui::arraylist_pos_y, gui::arraylist_scale}, {22, 60, 1.2f}, {360, 260, 1, false}, {18, 220, 1, false} }};
-        if (auto* spotify = spotify_module()) { result[2].x = spotify->get_pos_x(); result[2].y = spotify->get_pos_y(); }
-        if (auto* target = target_module())
-        {
-            const auto settings = target->get_settings();
-            result[3].x = settings.position_x; result[3].y = settings.position_y; result[3].scale = settings.scale;
-        }
-        if (auto* potion = potion_module())
-        {
-            const auto settings = potion->get_settings();
-            result[4].x = settings.pos_x; result[4].y = settings.pos_y; result[4].scale = settings.scale;
-        }
+        auto result = gui::ui_state::get_preferences().hud_layout;
+        result[0] = {gui::hud_pos_x, gui::hud_pos_y, gui::hud_scale};
+        result[1] = {gui::arraylist_pos_x, gui::arraylist_pos_y, gui::arraylist_scale};
         for (int index = 0; index < overlay_count; ++index)
             if (auto* module = modules::find_module_by_id(ids[index])) result[index].visible = module->enabled;
         return result;
@@ -73,9 +56,7 @@ namespace
     {
         gui::hud_pos_x = value[0].x; gui::hud_pos_y = value[0].y; gui::hud_scale = value[0].scale;
         gui::arraylist_pos_x = value[1].x; gui::arraylist_pos_y = value[1].y; gui::arraylist_scale = value[1].scale;
-        if (auto* spotify = spotify_module()) { spotify->set_pos_x(value[2].x); spotify->set_pos_y(value[2].y); }
-        if (auto* target = target_module()) target->set_placement(value[3].x, value[3].y, value[3].scale);
-        if (auto* potion = potion_module()) potion->set_placement(value[4].x, value[4].y, value[4].scale);
+        gui::ui_state::get_preferences().hud_layout = value;
         for (int index = 0; index < overlay_count; ++index)
             if (auto* module = modules::find_module_by_id(ids[index])) module->enabled = value[index].visible;
     }
@@ -91,13 +72,14 @@ namespace
     void remember()
     {
         if (history.size() >= 32) history.erase(history.begin());
-        history.push_back(capture());
+        history.push_back({capture(), gui::arraylist_settings});
     }
 
     void undo()
     {
         if (history.empty()) return;
-        apply(history.back());
+        gui::arraylist_settings = history.back().list;
+        apply(history.back().layout);
         history.pop_back();
         save();
         dragging = -1;
@@ -105,7 +87,7 @@ namespace
 
     void reset_selected()
     {
-        if (!modules::find_module_by_id(ids[selected])) return;
+        if (selected < performance && !modules::find_module_by_id(ids[selected])) return;
         remember();
         auto value = capture();
         const bool visible = value[selected].visible;
@@ -133,11 +115,10 @@ namespace
 
     void set_scale(float scale)
     {
-        if (selected == 2 || !modules::find_module_by_id(ids[selected])) return;
+        if (selected < performance && !modules::find_module_by_id(ids[selected])) return;
         auto value = capture();
         scale = std::clamp(scale, .5f, 2.f);
         if (value[selected].scale == scale) return;
-        remember();
         value[selected].scale = scale;
         apply(value);
         save();
@@ -146,11 +127,18 @@ namespace
     void set_position(int index, layout::point position, ImVec2 size, ImVec2 canvas)
     {
         position = layout::clamp(position, {size.x, size.y}, {canvas.x, canvas.y});
+        if (index >= performance) {
+            auto& placement = gui::ui_state::get_preferences().hud_layout[index];
+            placement.x = std::max(8.f, canvas.x - position.x - size.x);
+            placement.y = position.y / std::max(1.f, canvas.y - size.y);
+        }
         if (index == 0) { gui::hud_pos_x = position.x; gui::hud_pos_y = position.y; }
-        if (index == 1) { gui::arraylist_pos_x = std::max(8.f, canvas.x - position.x - size.x); gui::arraylist_pos_y = position.y; }
-        if (index == 2) if (auto* spotify = spotify_module()) { spotify->set_pos_x(position.x); spotify->set_pos_y(position.y); }
-        if (index == 3) if (auto* target = target_module()) target->set_placement(position.x, position.y, target->get_settings().scale);
-        if (index == 4) if (auto* potion = potion_module()) potion->set_placement(position.x, position.y, potion->get_settings().scale);
+        if (index == gui::ui_state::arraylist)
+        {
+            const float right = canvas.x - position.x - size.x;
+            gui::arraylist_pos_x = position.x < right ? -std::max(4.f, position.x) : std::max(8.f, right);
+            gui::arraylist_pos_y = position.y;
+        }
         save();
     }
 
@@ -171,7 +159,7 @@ namespace
         const bool held = ImGui::IsItemActive();
         if (hovered && !disabled) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
-        const ImU32 acc = gui::get_dynamic_color();
+        const ImU32 acc = gui::themes_page::ui_accent();
         const ImVec2 max_p(position.x + size.x, position.y + size.y);
         ImDrawList* draw = ImGui::GetWindowDrawList();
 
@@ -211,29 +199,93 @@ namespace
 
         ImFont* font = (active || accent_primary) && gui::ui_bold_font ? gui::ui_bold_font
             : (gui::ui_font ? gui::ui_font : ImGui::GetFont());
-        gui::control_draw::centered_label(draw, font, 13.f, text_min, max_p, text_col, label, ImVec2(4.f, 2.f));
+        gui::control_draw::centered_label(draw, font, size.x < 80.f ? 15.f : 17.f, text_min, max_p, text_col, label, ImVec2(4.f, 2.f));
         ImGui::EndDisabled();
         return pressed;
     }
 
-    void draw_corner_brackets(ImDrawList* draw, ImVec2 bmin, ImVec2 bmax, ImU32 color)
+    bool settings_row(const char* label, ImU32 color, bool trash = false)
     {
-        const float len = std::min({10.f, (bmax.x - bmin.x) * 0.28f, (bmax.y - bmin.y) * 0.28f});
-        constexpr float thick = 1.8f;
-        draw->AddLine(bmin, ImVec2(bmin.x + len, bmin.y), color, thick);
-        draw->AddLine(bmin, ImVec2(bmin.x, bmin.y + len), color, thick);
-        draw->AddLine(ImVec2(bmax.x, bmin.y), ImVec2(bmax.x - len, bmin.y), color, thick);
-        draw->AddLine(ImVec2(bmax.x, bmin.y), ImVec2(bmax.x, bmin.y + len), color, thick);
-        draw->AddLine(ImVec2(bmin.x, bmax.y), ImVec2(bmin.x + len, bmax.y), color, thick);
-        draw->AddLine(ImVec2(bmin.x, bmax.y), ImVec2(bmin.x, bmax.y - len), color, thick);
-        draw->AddLine(bmax, ImVec2(bmax.x - len, bmax.y), color, thick);
-        draw->AddLine(bmax, ImVec2(bmax.x, bmax.y - len), color, thick);
+        const auto p = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        const bool pressed = ImGui::InvisibleButton(label, {width, 36.f});
+        auto* draw = ImGui::GetWindowDrawList();
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            draw->AddRectFilled(p, {p.x + width, p.y + 36}, ws::with_alpha(color, .09f), 7.f);
+        }
+        draw_editor_text(draw, {p.x + gui::option_inset, p.y + 10}, 15, color, label);
+        if (trash) gui::control_draw::trash_icon(draw, {p.x + width - 15, p.y + 18}, color);
+        return pressed;
+    }
+
+    void item_settings(ImVec2 canvas)
+    {
+        if (!ImGui::IsPopupOpen(settings_id)) return;
+        const ImU32 accent = gui::themes_page::ui_accent();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {10, 10});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 3});
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 14.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(14, 14, 19, 246));
+        ImGui::PushStyleColor(ImGuiCol_Border, ws::hairline_strong);
+        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, accent);
+        ImGui::PushStyleColor(ImGuiCol_CheckMark, accent);
+        ImGui::SetNextWindowSize({std::clamp(canvas.x - 20.f, 160.f, 242.f), 0});
+        ImGui::SetNextWindowSizeConstraints({0, 0}, {FLT_MAX, std::max(64.f, canvas.y - 24.f)});
+        if (ImGui::BeginPopup(settings_id, ImGuiWindowFlags_NoMove))
+        {
+            ImGui::PushID(selected);
+            const auto p = ImGui::GetCursorScreenPos();
+            draw_editor_text(ImGui::GetWindowDrawList(), {p.x + gui::option_inset, p.y + 6},
+                17, ws::text_primary, names[selected], true);
+            ImGui::Dummy({1, 30});
+            const auto current = capture()[selected];
+            int percent = int(std::lround(current.scale * 100.f));
+            const bool changed = gui::option_slider("Size", &percent, 50, 200, "%d%%");
+            if (ImGui::IsItemActivated()) remember();
+            if (changed) set_scale(percent * .01f);
+
+            if (selected == 1)
+            {
+                auto list = gui::arraylist_settings;
+                int opacity = int(std::lround(list.bg_opacity * 100.f));
+                const bool background = gui::option_slider("Background", &opacity, 20, 100, "%d%%");
+                if (ImGui::IsItemActivated()) remember();
+                if (background) list.bg_opacity = opacity * .01f;
+                const bool keys = gui::option_toggle("Show keybinds", &list.show_keybinds);
+                const bool shadow = gui::option_toggle("Text shadow", &list.text_shadow);
+                if (keys || shadow) remember();
+                if (keys || shadow || background)
+                {
+                    gui::arraylist_settings = list;
+                    save();
+                }
+            }
+
+            ImGui::Separator();
+            if (settings_row("Reset position and size", ws::text_secondary)) reset_selected();
+            if (settings_row(current.visible ? "Remove" : "Show on HUD",
+                current.visible ? ws::danger_col : ws::text_primary, current.visible))
+            {
+                remember();
+                if (auto* module = modules::find_module_by_id(ids[selected])) module->toggle_enabled();
+                else gui::ui_state::get_preferences().hud_layout[selected].visible = !current.visible;
+                save();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::PopID();
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleColor(4);
+        ImGui::PopStyleVar(4);
     }
 }
 
 void gui::hud_editor::restore_saved_layout()
 {
-    if (restored || !modules::find_module_by_id(ids[2]) || !modules::find_module_by_id(ids[3]) || !modules::find_module_by_id(ids[4])) return;
+    if (restored || !modules::find_module_by_id(ids[0]) || !modules::find_module_by_id(ids[1])) return;
     restored = true;
     const auto& preferences = gui::ui_state::get_preferences();
     if (preferences.has_hud_layout) apply(preferences.hud_layout);
@@ -244,24 +296,19 @@ void gui::hud_editor::close()
     dragging = -1;
     gui::hud_layout_editor_active = false;
     gui::hud_editor_active = false;
-    gui::ui_state::flush_preferences(true);
 }
 
 void gui::hud_editor::render(const ImGuiViewport* viewport)
 {
     if (!viewport || viewport->Size.x < 1 || viewport->Size.y < 1) return;
     restore_saved_layout();
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { close(); return; }
     if (ImGui::GetIO().KeyCtrl && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::IsKeyPressed(ImGuiKey_Z, false)) undo();
 
     const ImVec2 canvas = viewport->Size, origin = viewport->Pos;
-    const float toolbar_width = std::min(740.f, std::max(1.f, canvas.x - 24.f));
-    const int element_columns = toolbar_width >= 560.f ? 5 : 2;
-    const int control_columns = toolbar_width >= 560.f ? 7 : 4;
-    const int element_rows = (overlay_count + element_columns - 1) / element_columns;
-    const int control_rows = (7 + control_columns - 1) / control_columns;
-    const float controls_top = 52.f + element_rows * 40.f;
-    const float toolbar_height = controls_top + control_rows * 40.f + 12.f;
+    static bool options = false;
+    const float toolbar_width = std::clamp(canvas.x - 24.f, 80.f, 442.f);
+    const float toolbar_height = options ? 148.f : 56.f;
+    bool open_settings = false;
     const ImVec2 toolbar(std::floor(origin.x + (canvas.x - toolbar_width) * 0.5f),
         std::floor(origin.y + std::max(0.f, canvas.y - toolbar_height - 16.f)));
     const ImVec2 toolbar_max(toolbar.x + toolbar_width, toolbar.y + toolbar_height);
@@ -276,11 +323,11 @@ void gui::hud_editor::render(const ImGuiViewport* viewport)
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
     {
         ImDrawList* draw = ImGui::GetWindowDrawList();
-        const ImU32 accent = gui::get_dynamic_color();
-        const ImVec4 acc_v = gui::get_dynamic_color().Value;
+        const ImU32 accent = gui::themes_page::ui_accent();
+        const ImVec4 acc_v = gui::themes_page::ui_accent().Value;
 
         // Subtle studio dim scrim over game world
-        draw->AddRectFilled(origin, ImVec2(origin.x + canvas.x, origin.y + canvas.y), IM_COL32(4, 4, 6, 78));
+        draw->AddRectFilled(origin, ImVec2(origin.x + canvas.x, origin.y + canvas.y), IM_COL32(4, 4, 6, 32));
         if (grid)
         {
             for (float y = 8.f; y < canvas.y; y += 16.f)
@@ -297,7 +344,9 @@ void gui::hud_editor::render(const ImGuiViewport* viewport)
             auto& item = items[index];
             item.module = modules::find_module_by_id(ids[index]);
             item.first = draw->VtxBuffer.Size;
-            if (!item.module) continue;
+            if (index >= performance)
+                draw_stat(index, draw, canvas, {}, item.position, item.size);
+            else if (!item.module) continue;
             if (index == 0)
             {
                 item.size = gui::watermark_draw::size();
@@ -311,34 +360,13 @@ void gui::hud_editor::render(const ImGuiViewport* viewport)
                 item.position = {bounds.minimum_x, bounds.minimum_y};
                 item.size = {bounds.width(), bounds.height()};
             }
-            if (index == 2) if (auto* spotify = spotify_module())
-            {
-                const auto bounds = spotify->get_bounds(canvas.x, canvas.y);
-                item.position = {bounds.x, bounds.y};
-                item.size = {bounds.w, bounds.h};
-                spotify->render_hud_preview(draw, item.position.x, item.position.y);
-            }
-            if (index == 3) if (auto* target = target_module())
-            {
-                const auto bounds = target->get_bounds(canvas.x, canvas.y);
-                item.position = {bounds.x, bounds.y};
-                item.size = {bounds.w, bounds.h};
-                target->render_hud_preview(draw, item.position.x, item.position.y);
-            }
-            if (index == 4) if (auto* potion = potion_module())
-            {
-                const auto bounds = potion->get_bounds(canvas.x, canvas.y);
-                item.position = {bounds.x, bounds.y};
-                item.size = {bounds.w, bounds.h};
-                potion->render_hud_preview(draw, item.position.x, item.position.y);
-            }
             item.last = draw->VtxBuffer.Size;
         }
 
         for (int index = 0; index < overlay_count; ++index)
         {
             auto& item = items[index];
-            if (!item.module || item.size.x < 1 || item.size.y < 1) continue;
+            if (item.size.x < 1 || item.size.y < 1) continue;
             const ImVec2 before = item.position;
             auto bounded = layout::clamp({before.x, before.y}, {item.size.x, item.size.y}, {canvas.x, canvas.y});
             item.position = {bounded.x, bounded.y};
@@ -350,6 +378,11 @@ void gui::hud_editor::render(const ImGuiViewport* viewport)
             ImGui::BeginDisabled(dragging < 0 && over_toolbar);
             ImGui::InvisibleButton("##move_overlay", item.size);
             const bool hovered = ImGui::IsItemHovered();
+            if (dragging < 0 && ImGui::IsItemClicked(ImGuiMouseButton_Right))
+            {
+                selected = index;
+                open_settings = true;
+            }
             if (ImGui::IsItemActivated())
             {
                 selected = index;
@@ -374,7 +407,7 @@ void gui::hud_editor::render(const ImGuiViewport* viewport)
             ImGui::EndDisabled();
             ImGui::PopID();
 
-            if (selected == index && dragging < 0 && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().WantTextInput)
+            if (selected == index && dragging < 0 && !ImGui::IsPopupOpen(settings_id) && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().WantTextInput)
             {
                 ImVec2 delta{};
                 const float step = ImGui::GetIO().KeyShift ? 10.f : 1.f;
@@ -401,7 +434,7 @@ void gui::hud_editor::render(const ImGuiViewport* viewport)
                 auto& v = draw->VtxBuffer[vertex];
                 v.pos.x += dx;
                 v.pos.y += dy;
-                if (!item.module->enabled)
+                if (item.module ? !item.module->enabled : !gui::ui_state::get_preferences().hud_layout[index].visible)
                 {
                     const unsigned alpha_ch = (v.col & IM_COL32_A_MASK) >> IM_COL32_A_SHIFT;
                     v.col = (v.col & ~IM_COL32_A_MASK) | (static_cast<unsigned>(alpha_ch * 0.42f) << IM_COL32_A_SHIFT);
@@ -411,10 +444,9 @@ void gui::hud_editor::render(const ImGuiViewport* viewport)
             const ImVec2 minimum(origin.x + item.position.x, origin.y + item.position.y);
             const ImVec2 bmin(minimum.x - 4.f, minimum.y - 4.f);
             const ImVec2 bmax(minimum.x + item.size.x + 4.f, minimum.y + item.size.y + 4.f);
-            if (selected == index || hovered)
+            if (hovered || dragging == index || (selected == index && ImGui::IsPopupOpen(settings_id)))
             {
-                draw->AddRect(bmin, bmax, selected == index ? ws::with_alpha(accent, 0.55f) : IM_COL32(255, 255, 255, 80), 4.f, 0, 1.f);
-                if (selected == index) draw_corner_brackets(draw, bmin, bmax, accent);
+                draw->AddRect(bmin, bmax, selected == index ? ws::with_alpha(accent, 0.55f) : IM_COL32(255, 255, 255, 80), 12.f, 0, 1.f);
                 if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
             }
 
@@ -444,7 +476,7 @@ void gui::hud_editor::render(const ImGuiViewport* viewport)
                 std::snprintf(coord, sizeof(coord), "%s  (%d, %d)", names[index],
                     static_cast<int>(std::round(item.position.x)), static_cast<int>(std::round(item.position.y)));
                 ImFont* tag_font = gui::ui_bold_font ? gui::ui_bold_font : ImGui::GetFont();
-                const ImVec2 tsz = tag_font->CalcTextSizeA(11.5f, FLT_MAX, 0.f, coord);
+                const ImVec2 tsz = tag_font->CalcTextSizeA(13.f, FLT_MAX, 0.f, coord);
                 const float pill_w = tsz.x + 14.f;
                 const float pill_h = 22.f;
                 const float pill_x = std::clamp(minimum.x + (item.size.x - pill_w) * 0.5f,
@@ -453,85 +485,39 @@ void gui::hud_editor::render(const ImGuiViewport* viewport)
                     ? minimum.y - pill_h - 10.f : minimum.y + item.size.y + 10.f;
                 draw->AddRectFilled(ImVec2(pill_x, pill_y), ImVec2(pill_x + pill_w, pill_y + pill_h), ws::shell_bg, 6.f);
                 draw->AddRect(ImVec2(pill_x, pill_y), ImVec2(pill_x + pill_w, pill_y + pill_h), ws::with_alpha(accent, 0.72f), 6.f);
-                draw->AddText(tag_font, 11.5f, ImVec2(pill_x + 7.f, pill_y + (pill_h - tsz.y) * 0.5f), ws::text_primary, coord);
+                draw->AddText(tag_font, 13.f, ImVec2(pill_x + 7.f, pill_y + (pill_h - tsz.y) * 0.5f), ws::text_primary, coord);
             }
         }
 
-        // Fixed Obsidian Floating Dock drawn last so overlays can never cover it.
-        draw->AddRectFilled(ImVec2(toolbar.x - 2.f, toolbar.y + 4.f), ImVec2(toolbar_max.x + 2.f, toolbar_max.y + 8.f),
-            IM_COL32(0, 0, 0, 96), 14.f);
-        draw->AddRectFilled(toolbar, toolbar_max, ws::shell_bg, 12.f);
-        draw->AddRect(toolbar, toolbar_max, ws::hairline_strong, 12.f);
-        draw->AddLine(ImVec2(toolbar.x + 20.f, toolbar.y + 1.f), ImVec2(toolbar.x + 136.f, toolbar.y + 1.f),
-            ws::with_alpha(accent, 0.55f), 1.5f);
+        if (open_settings) ImGui::OpenPopup(settings_id);
+        item_settings(canvas);
 
-        draw_editor_text(draw, ImVec2(toolbar.x + 16.f, toolbar.y + 16.f), 14.5f, ws::text_primary, "HUD EDITOR", true);
-        if (toolbar_width >= 560.f)
+        if (dragging < 0)
         {
-            char position_str[48]{};
-            std::snprintf(position_str, sizeof(position_str), "X %.0f   Y %.0f",
-                items[selected].position.x, items[selected].position.y);
-            ws::badge(draw, gui::ui_bold_font, 11.5f, ImVec2(toolbar.x + 126.f, toolbar.y + 24.f),
-                position_str, ws::text_secondary, ws::card_bg, ws::hairline);
+            draw->AddRectFilled(toolbar, toolbar_max, ws::shell_bg, 14.f);
+            draw->AddRect(toolbar, toolbar_max, ws::hairline_strong, 14.f);
+            const float left = toolbar.x + 10.f, top = toolbar.y + 10.f;
+            const float inner = toolbar_width - 20.f;
+            const float action = std::min(84.f, (inner - 12.f) / 3.f);
+            const float x = toolbar_max.x - 10.f - 3 * action - 12.f;
+            if (x - left >= 138.f)
+            {
+                draw_editor_text(draw, {left + 6, top}, 16, ws::text_primary, "HUD Editor", true);
+                draw_editor_text(draw, {left + 6, top + 19}, 13, ws::text_secondary, "Right-click to edit");
+            }
+            if (dock_button("##undo", "Undo", {x, top}, {action, 36}, false, history.empty())) undo();
+            const bool toggle = dock_button("##options", options ? "Back" : "Options", {x + action + 6, top}, {action, 36}, options);
+            if (dock_button("##done", "Done", {x + 2 * action + 12, top}, {action, 36}, false, false, true)) close();
+            if (options)
+            {
+                const float half = (inner - 6.f) * .5f;
+                if (dock_button("##grid", "Show grid", {left, top + 46}, {half, 36}, grid)) grid = !grid;
+                if (dock_button("##snap", "Snap to edges", {left + half + 6, top + 46}, {half, 36}, snap)) snap = !snap;
+                if (ImGui::IsItemHovered()) gui::typography::tooltip("Hold Alt to drag freely", gui::ui_font);
+                if (dock_button("##reset_all", "Reset all overlays", {left, top + 92}, {inner, 36})) reset_all();
+            }
+            if (toggle) options = !options;
         }
-
-        auto* selected_module = items[selected].module;
-        if (dock_button("##reset_all", "Reset All", ImVec2(toolbar_max.x - 268.f, toolbar.y + 10.f), ImVec2(88.f, 30.f)))
-            reset_all();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Restore all HUD overlays to default positions");
-        if (dock_button("##reset", "Reset", ImVec2(toolbar_max.x - 172.f, toolbar.y + 10.f), ImVec2(72.f, 30.f),
-            false, !selected_module))
-            reset_selected();
-        if (dock_button("##done", "Done", ImVec2(toolbar_max.x - 92.f, toolbar.y + 10.f), ImVec2(76.f, 30.f),
-            false, false, true))
-            close();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Esc: return to OneStep console");
-
-        // Overlay selector pills
-        const float element_width = std::max(1.f, (toolbar_width - 32.f - 8.f * (element_columns - 1)) / element_columns);
-        for (int index = 0; index < overlay_count; ++index)
-        {
-            const int dot = items[index].module ? (items[index].module->enabled ? 1 : 0) : -1;
-            if (dock_button(ids[index], names[index],
-                ImVec2(toolbar.x + 16.f + (index % element_columns) * (element_width + 8.f),
-                    toolbar.y + 50.f + (index / element_columns) * 40.f),
-                ImVec2(element_width, 32.f), selected == index, !items[index].module, false, dot))
-                selected = index;
-        }
-
-        // Bottom control actions
-        const float slot = std::max(1.f, (toolbar_width - 32.f - 8.f * (control_columns - 1)) / control_columns);
-        const ImVec2 button_size(slot, 32.f);
-        auto location = [&](int column) {
-            return ImVec2(toolbar.x + 16.f + (column % control_columns) * (slot + 8.f),
-                toolbar.y + controls_top + (column / control_columns) * 40.f);
-        };
-        selected_module = items[selected].module;
-        const bool scalable = selected != 2 && selected_module;
-        const auto value = capture();
-        const float scale = value[selected].scale;
-
-        if (dock_button("##visible", selected_module && selected_module->enabled ? "Visible" : "Hidden",
-            location(0), button_size, selected_module && selected_module->enabled, !selected_module))
-        {
-            remember();
-            selected_module->toggle_enabled();
-            save();
-        }
-        if (dock_button("##scale_down", "-", location(1), button_size, false, !scalable || scale <= .5f))
-            set_scale(scale - .05f);
-        char scale_text[24]{};
-        std::snprintf(scale_text, sizeof(scale_text), "%.2fx", scale);
-        dock_button("##scale_value", scale_text, location(2), button_size, false, true);
-        if (dock_button("##scale_up", "+", location(3), button_size, false, !scalable || scale >= 2.f))
-            set_scale(scale + .05f);
-        if (dock_button("##grid", "Grid", location(4), button_size, grid)) grid = !grid;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Show alignment dot grid");
-        if (dock_button("##snap", "Snap", location(5), button_size, snap)) snap = !snap;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Snap to edges and overlays (hold Alt for free drag)");
-        if (dock_button("##undo", "Undo", location(6), button_size, false, history.empty())) undo();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", "Ctrl+Z: undo  /  Arrows: 1px  /  Shift+Arrows: 10px");
     }
     ImGui::End();
     ImGui::PopStyleVar(2);

@@ -31,7 +31,7 @@ def main():
             image_module = Image
         except ImportError:
             print("Pillow unavailable: exporting PPM previews only")
-    sources = ["tests/grim_ui_test.cpp", "src/ui/keybinds_page.cpp", "src/configs/keybind_profile.cpp", "src/modules/core/public_config.cpp",
+    sources = ["tests/grim_ui_test.cpp", "src/ui/config_page.cpp", "src/ui/friends_page.cpp", "src/ui/themes_page.cpp", "src/ui/keybinds_page.cpp", "src/configs/keybind_profile.cpp", "src/modules/core/public_config.cpp",
                "src/gui/widgets.cpp", "src/ui/hud_editor.cpp", "src/modules/core/module.cpp",
                "src/modules/core/config_fields.cpp", "src/utils/utils.cpp",
                "src/services/notifications/notification_service.cpp", "src/ui/notification_renderer.cpp",
@@ -50,7 +50,7 @@ def main():
                         "tests/ui_preferences_test.cpp", "-o", str(preferences_test)], cwd=ROOT, check=True)
         subprocess.run([str(preferences_test)], cwd=ROOT, check=True)
     if args.preview_dir and image_module:
-        for name in ("combat-grid", "combat-settings", "combat-1280", "settings-detail", "keybinds-keyboard", "keybinds-assignment", "hud-controls", "hud-controls-narrow"):
+        for name in ("combat-grid", "combat-settings", "combat-1280", "settings-detail", "keybinds-table", "keybinds-assignment", "hud-controls", "hud-controls-narrow", "friends-table"):
             with image_module.open(args.preview_dir / (name + ".ppm")) as preview:
                 preview.save(args.preview_dir / (name + ".png"))
         print("Preview: real ImGui draw data; game services are inert fixtures")

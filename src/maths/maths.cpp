@@ -7,11 +7,6 @@ double maths::vector3d::length() const
 	return std::sqrt(x * x + y * y + z * z);
 }
 
-double maths::vector3d::squared_length() const
-{
-	return x * x + y * y + z * z;
-}
-
 maths::vector3d maths::vector3d::normalized() const
 {
 	double length = this->length();
@@ -41,11 +36,6 @@ maths::vector3d maths::vector3d::operator^(const vector3d& other) const
 		z * other.x - other.z * x,
 		x * other.y - other.x * y
 	};
-}
-
-double maths::vector3d::scalar_product(const vector3d other) const
-{
-	return x * other.x + y * other.y + z * other.z;
 }
 
 maths::angles maths::vector3d::get_angles() const
@@ -104,31 +94,4 @@ float maths::mod360(float angle)
 	while (angle > 180.0f)
 		angle -= 360.0f;
 	return angle;
-}
-
-maths::timer::timer(std::chrono::milliseconds everyXms)
-{
-	set_every(everyXms);
-}
-
-bool maths::timer::is_elapsed()
-{
-	std::chrono::steady_clock::time_point timer_now = std::chrono::steady_clock::now();
-	if (std::chrono::duration_cast<std::chrono::milliseconds>(timer_now - timer_begin) >= target_ms)
-	{
-		timer_begin = timer_now;
-		return true;
-	}
-	return false;
-}
-
-void maths::timer::set_every(std::chrono::milliseconds everyXms)
-{
-	reset();
-	target_ms = everyXms;
-}
-
-void maths::timer::reset()
-{
-	timer_begin = std::chrono::steady_clock::now();
 }

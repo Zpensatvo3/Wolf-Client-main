@@ -77,6 +77,7 @@ struct modules::xray::runtime
     jclass occlusion_builder_cls = nullptr;
     jclass occlusion_data_cls = nullptr;
     jclass world_renderer_cls = nullptr;
+    jclass terrain_model_cls = nullptr;
     jclass sodium_context_cls = nullptr;
     jclass sodium_occlusion_cls = nullptr;
     jclass sodium_culler_cls = nullptr;
@@ -110,6 +111,7 @@ struct modules::xray::runtime
             (self->occlusion_builder_cls && env->IsSameObject(redefining, self->occlusion_builder_cls)) ||
             (self->occlusion_data_cls && env->IsSameObject(redefining, self->occlusion_data_cls)) ||
             (self->world_renderer_cls && env->IsSameObject(redefining, self->world_renderer_cls)) ||
+            (self->terrain_model_cls && env->IsSameObject(redefining, self->terrain_model_cls)) ||
             (self->sodium_context_cls && env->IsSameObject(redefining, self->sodium_context_cls)) ||
             (self->sodium_occlusion_cls && env->IsSameObject(redefining, self->sodium_occlusion_cls)) ||
             (self->sodium_culler_cls && env->IsSameObject(redefining, self->sodium_culler_cls));
@@ -141,6 +143,7 @@ struct modules::xray::runtime
     {
         if (bridge && stop) env->CallStaticVoidMethod(bridge, stop);
         if (env->ExceptionCheck()) env->ExceptionClear();
+        services::game::set_unculled_terrain(services::game::terrain_owner::xray, false);
         was_active = false;
         configured = false;
     }
@@ -154,10 +157,10 @@ struct modules::xray::runtime
             tooling->SetEventNotificationMode(JVMTI_DISABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, nullptr);
             if (changed)
             {
-                jclass targets[9]{};
+                jclass targets[10]{};
                 int count = 0;
                 for (jclass c : { client_cls, block_cls, state_cls, occlusion_builder_cls, occlusion_data_cls,
-                    world_renderer_cls, sodium_context_cls, sodium_occlusion_cls, sodium_culler_cls })
+                    world_renderer_cls, terrain_model_cls, sodium_context_cls, sodium_occlusion_cls, sodium_culler_cls })
                 {
                     if (c) targets[count++] = c;
                 }
@@ -168,7 +171,7 @@ struct modules::xray::runtime
         }
         if (env->ExceptionCheck()) env->ExceptionClear();
         for (auto* ref : { &client_cls, &block_cls, &state_cls, &occlusion_builder_cls, &occlusion_data_cls,
-            &world_renderer_cls, &sodium_context_cls, &sodium_occlusion_cls, &sodium_culler_cls, &bridge, &transformer })
+            &world_renderer_cls, &terrain_model_cls, &sodium_context_cls, &sodium_occlusion_cls, &sodium_culler_cls, &bridge, &transformer })
         {
             if (*ref) { env->DeleteGlobalRef(*ref); *ref = nullptr; }
         }
@@ -222,8 +225,14 @@ struct modules::xray::runtime
             if (!block_cls || !state_cls) throw std::runtime_error("Minecraft block classes unavailable");
 
             // Optional Sodium support (0.6/0.7/0.8+ caffeinemc or legacy jellysquid).
+            // Sodium 0.8 moved terrain face culling out of the FRAPI package.
             sodium_context_cls = load_opt(
-                "net.caffeinemc.mods.sodium.client.render.frapi.render.AbstractBlockRenderContext", nullptr, 0);
+                "net.caffeinemc.mods.sodium.client.render.model.AbstractBlockRenderContext", nullptr, 0);
+            if (!sodium_context_cls)
+            {
+                sodium_context_cls = load_opt(
+                    "net.caffeinemc.mods.sodium.client.render.frapi.render.AbstractBlockRenderContext", nullptr, 0);
+            }
             sodium_occlusion_cls = load_opt(
                 "net.caffeinemc.mods.sodium.client.render.chunk.compile.pipeline.BlockOcclusionCache", nullptr, 0);
             if (!sodium_occlusion_cls)
@@ -239,6 +248,12 @@ struct modules::xray::runtime
                     "me.jellysquid.mods.sodium.client.render.chunk.occlusion.OcclusionCuller", nullptr, 0);
             }
             sodium_detected = (sodium_context_cls != nullptr || sodium_occlusion_cls != nullptr || sodium_culler_cls != nullptr);
+
+            // The terrain renderer has the block position needed for whole-block exposure.
+            if (!ONESTEP_MINECRAFT_26_1)
+                terrain_model_cls = load_opt(sodium_detected
+                    ? "net.caffeinemc.mods.sodium.client.render.chunk.compile.pipeline.BlockRenderer"
+                    : "net.minecraft.class_776", nullptr, 0);
 
             configure = xray_checked(env, env->GetStaticMethodID(bridge, "configure", "(ZZZZZLjava/lang/String;)V"));
             maintain = xray_checked(env, env->GetStaticMethodID(bridge, "maintain", "()V"));
@@ -273,7 +288,7 @@ struct modules::xray::runtime
                 if (status == JVMTI_ERROR_NONE)
                 {
                     for (jclass opt : { client_cls, occlusion_builder_cls, occlusion_data_cls, world_renderer_cls,
-                        sodium_context_cls, sodium_occlusion_cls, sodium_culler_cls })
+                        terrain_model_cls, sodium_context_cls, sodium_occlusion_cls, sodium_culler_cls })
                     {
                         if (opt) tooling->RetransformClasses(1, &opt);
                     }
@@ -428,7 +443,10 @@ void modules::xray::render_overlay()
     if (!state_->connect(env)) return;
     const bool world_changed = state_->session.observe({ context.world, context.player });
     const bool manual_reload = reload_requested_.exchange(false, std::memory_order_acq_rel);
+    // Acquire before the bridge snapshots culling and release after it restores it.
+    services::game::set_unculled_terrain(services::game::terrain_owner::xray, true, context.instance.object_instance);
     state_->update(env, settings_.read(), true, world_changed || manual_reload);
+    if (!state_->was_active) state_->disable(env);
 }
 
 void modules::xray::render_options()
@@ -436,13 +454,10 @@ void modules::xray::render_options()
     gui::settings::edit(settings_, module_settings::xray::schema(), [&](auto& candidate) {
         gui::settings::render(candidate, module_settings::xray::schema());
 
-        gui::option_section("Presets");
         const float avail = ImGui::GetContentRegionAvail().x;
         constexpr float btn_h = 28.0f;
-
-        if (gui::settings::preset_row("Ores##xray_ores"))
-        {
-            candidate.selected_blocks = {
+        static const std::vector<std::string> groups[]{
+            {
                 "minecraft:diamond_ore", "minecraft:deepslate_diamond_ore",
                 "minecraft:ancient_debris",
                 "minecraft:emerald_ore", "minecraft:deepslate_emerald_ore",
@@ -453,11 +468,8 @@ void modules::xray::render_options()
                 "minecraft:coal_ore", "minecraft:deepslate_coal_ore",
                 "minecraft:copper_ore", "minecraft:deepslate_copper_ore",
                 "minecraft:nether_quartz_ore"
-            };
-        }
-        if (gui::settings::preset_row("Valuables##xray_valuables"))
-        {
-            candidate.selected_blocks = {
+            },
+            {
                 "minecraft:diamond_ore", "minecraft:deepslate_diamond_ore",
                 "minecraft:ancient_debris",
                 "minecraft:emerald_ore", "minecraft:deepslate_emerald_ore",
@@ -465,11 +477,8 @@ void modules::xray::render_options()
                 "minecraft:diamond_block", "minecraft:netherite_block",
                 "minecraft:emerald_block", "minecraft:gold_block",
                 "minecraft:beacon", "minecraft:obsidian", "minecraft:crying_obsidian"
-            };
-        }
-        if (gui::settings::preset_row("Nether##xray_nether"))
-        {
-            candidate.selected_blocks = {
+            },
+            {
                 "minecraft:ancient_debris",
                 "minecraft:nether_gold_ore",
                 "minecraft:nether_quartz_ore",
@@ -478,12 +487,17 @@ void modules::xray::render_options()
                 "minecraft:crying_obsidian",
                 "minecraft:obsidian",
                 "minecraft:spawner"
-            };
-        }
-        if (gui::settings::preset_row("Clear##xray_clear", false, true))
-        {
-            candidate.selected_blocks.clear();
-        }
+            }
+        };
+        const gui::settings::preset_option presets[]{
+            {"Ores", nullptr, candidate.selected_blocks == groups[0]},
+            {"Valuables", nullptr, candidate.selected_blocks == groups[1]},
+            {"Nether", nullptr, candidate.selected_blocks == groups[2]},
+            {"Clear", nullptr, false, true}
+        };
+        const int chosen = gui::settings::render_presets(presets);
+        if (chosen == 3) candidate.selected_blocks.clear();
+        else if (chosen >= 0) candidate.selected_blocks = groups[chosen];
         ImGui::Dummy({ 0.0f, 4.0f });
         if (gui::action_button("Reload Chunks##xray_reload", { avail, btn_h }, gui::action_tone::accent))
             reload_requested_.store(true, std::memory_order_release);

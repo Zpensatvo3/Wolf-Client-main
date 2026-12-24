@@ -1,5 +1,7 @@
 # Uzun oyun oturumları için performans incelemesi
 
+> **Tarihsel kayıt:** Bu belge başlığındaki tarihteki kaynak, test ve teslim durumunu anlatır. Güncel katalog, tema, kaldırılan modüller ve doğrulama durumu için [dokümantasyon merkezine](../README.md) ve [yol haritasına](../../ROADMAP.md) başvur. Aşağıdaki modül sayıları, test çıktıları ve eski DLL bağlantıları kendi dönemlerine aittir.
+
 Tarih: 17 Kasım 2026
 
 İlk inceleme turunda yalnız bu rapor hazırlandı; kaynak kodu, test kodu ve derleme ayarları değiştirilmedi. İnceleme, önceki iyileştirmeleri içeren çalışma ağacında yapıldı. Aşağıdaki ilk bulgular ve satır numaraları `265d450` durumunu anlatır. Ardından kullanıcının uygulama isteğiyle aşağıdaki değişiklikler yapıldı.
@@ -76,7 +78,7 @@ Oyuncu ve ArmorStand/TextDisplay etiketlerini eşleştiren iki döngü, en köt�
 
 ## 2. Spotify: kapatma sırasında bloklayan işlemler
 
-**Kanıt:** [spotify_source.cpp](../../src/modules/visual/spotify_source.cpp), satır 152–201, 694–705, 767–818 ve `refresh_lyrics()`; [spotify_hud.cpp](../../src/modules/visual/spotify_hud.cpp), `on_disable()`; [module_runtime_state.hpp](../../src/modules/core/module_runtime_state.hpp), yaşam döngüsü çağrıları.
+**Kanıt:** `spotify_source.cpp`, satır 152–201, 694–705, 767–818 ve `refresh_lyrics()`; `spotify_hud.cpp`, `on_disable()`; [module_runtime_state.hpp](../../src/modules/core/module_runtime_state.hpp), yaşam döngüsü çağrıları.
 
 `stop()` çalışan thread'i `join()` ile bekliyor. Uyandırma bildirimi bekleme süresini kesebiliyor fakat devam eden senkron WinHTTP isteğini veya WinRT `.get()` çağrısını iptal etmiyor. Söz sorguları birden fazla alternatif isteği art arda deneyebiliyor; aralarında durdurma kontrolü yok. HTTP aşama zaman aşımı 8 saniye; bu değer bütün kapatma işlemi için 8 saniyelik toplam sınır değildir.
 
@@ -110,7 +112,7 @@ Render okuyucusu `world.getEntities()` üzerinden tüm varlıkları dolaşıp oy
 
 ## 5. Kozmetik çizici: geçici tahsisler ve kırpma
 
-**Kanıt:** [cosmetic_renderer.cpp](../../src/modules/visual/cosmetic_renderer.cpp), `unoccluded_texture()`, `unoccluded()`, `unoccluded_edge()` ve satır 378–433 civarındaki çizim hazırlığı.
+**Kanıt:** `cosmetic_renderer.cpp`, `unoccluded_texture()`, `unoccluded()`, `unoccluded_edge()` ve satır 378–433 civarındaki çizim hazırlığı.
 
 Yüzeyler, çizgiler, köşeler, UV'ler ve kırpılmış parçalar için iç içe geçici vektörler kuruluyor. `reserve()` aynı vektörün büyümesini azaltıyor; her çağrıda yeniden oluşturulan yerel vektörün kapasitesini sonraki kareye taşımıyor. Yoğun kozmetik ve çok sayıda örtücü geometri olduğunda tahsis/kırpma maliyeti ölçülmeye değer.
 
@@ -120,7 +122,7 @@ Yüzeyler, çizgiler, köşeler, UV'ler ve kırpılmış parçalar için iç iç
 
 ## 6. Spotify: aynı şarkıda metadata sorgusunu tekrar etme
 
-**Kanıt:** [spotify_source.cpp](../../src/modules/visual/spotify_source.cpp), satır 31, 801 ve 816–879.
+**Kanıt:** `spotify_source.cpp`, satır 31, 801 ve 816–879.
 
 Worker her poll sonrasında 400 ms bekliyor. `poll()` her çalışmada session manager'ı `RequestAsync().get()` ile alıyor; oturum bulma ve `TryGetMediaPropertiesAsync().get()` işlemlerini tekrar yapıyor. Şarkı aynıyken bu işin önemli bölümü değişmeyen bilgiyi yeniden elde ediyor. İş süresi nedeniyle gerçek poll aralığı 400 ms'den uzundur.
 
@@ -130,7 +132,7 @@ Worker her poll sonrasında 400 ms bekliyor. `poll()` her çalışmada session m
 
 ## 7. Sky: ilk kullanımda render yolunda decode ve upload
 
-**Kanıt:** [sky_panorama.cpp](../../src/modules/visual/sky_panorama.cpp), `load_texture()`, satır 133–181; texture tablosu, satır 268; ilk yükleme, satır 496–497; render kapanış temizliği.
+**Kanıt:** `sky_panorama.cpp`, `load_texture()`, satır 133–181; texture tablosu, satır 268; ilk yükleme, satır 496–497; render kapanış temizliği.
 
 İlk kez seçilen panorama render yolunda WIC ile çözülüyor, RGBA tamponu oluşturuluyor, `glTexImage2D` ile yükleniyor ve mipmap üretiliyor. Sonraki kullanımlar mevcut texture'ı kullanıyor. Dolayısıyla aday sorun sürekli yeniden yükleme değil, ilk seçim/geçiş karesinin pahalı olmasıdır. Altı elemanlı texture tablosu sınırlıdır; bu yapıya dayanarak sınırsız VRAM sızıntısı denemez.
 

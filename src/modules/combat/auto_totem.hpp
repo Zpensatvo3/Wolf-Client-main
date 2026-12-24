@@ -18,7 +18,7 @@ class auto_totem : public module
         void on_render_shutdown() override { cancel_on_client_thread(); }
         void cancel_on_client_thread();
         bool render_when_disabled() const override { return true; }
-        float get_options_height() override { return 420.f; }
+        float get_options_height() override { return 455.f; }
         void visit_config(config_visitor& v) override
         {
             if (settings_.visit(v, module_settings::auto_totem::schema()))

@@ -8,6 +8,7 @@
 #include "popup_controls.hpp"
 #include "../services/notifications/notification_service.hpp"
 #include "../ui/notification_renderer.hpp"
+#include "../ui/themes_page.hpp"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -23,16 +24,19 @@ namespace
     {
         float toggle = 0.0f;
         float hover = 0.0f;
-        bool color_open = false;
-        float color_popup = 0.0f;
+        ImVec2 slider_display{}, slider_velocity{};
+        int range_handle = 0;
+        int slider_frame = -2;
+        float check_row = 0.f, check_velocity = 0.f;
+        int check_frame = -2;
     };
 
     std::unordered_map<ImGuiID, animation_state> animations;
 
-    constexpr float option_inset = 10.0f;
+    using gui::option_inset;
     constexpr float option_right_gutter = 0.0f;
     constexpr float toggle_height = 36.0f;
-    constexpr float slider_height = 48.0f;
+    constexpr float slider_height = 51.0f;
 
     void draw_option_row(ImDrawList* draw, const ImVec2& start, float width, float height, float hover)
     {
@@ -42,9 +46,6 @@ namespace
             draw->AddRectFilled(start, end,
                 ImGui::GetColorU32(ImVec4(1.0f, 1.0f, 1.0f, 0.036f * hover)), 6.0f);
         }
-        draw->AddLine(ImVec2(start.x + 8.0f, end.y),
-            ImVec2(end.x - 8.0f, end.y),
-            IM_COL32(255, 255, 255, 11));
     }
 
     gui::notification_ui::renderer notification_renderer;
@@ -90,32 +91,73 @@ namespace
         draw->AddText(font, size, position, color, fitted.c_str(), nullptr, 0.f, &clip);
     }
 
-    void render_precision_slider(ImDrawList* draw, ImVec2 start, float width, float height, const char* label,
-        const char* value, float hover, float low, float high, bool range)
+    // Exact critically damped motion. Keep momentum on repeated clicks, but
+    // discard velocity pointing away from a new target or able to overshoot it.
+    void advance_spring(float& position, float& velocity, float target, float omega, float dt)
     {
+        const float decay = std::exp(-omega * dt);
+        const float distance = target - position;
+        if (std::abs(distance) < .00025f)
+        {
+            position = target;
+            velocity = 0.f;
+            return;
+        }
+        const float limit = omega * distance;
+        velocity = std::clamp(velocity, std::min(0.f, limit), std::max(0.f, limit));
+        const float step = (velocity - limit) * dt;
+        position = target + (step - distance) * decay;
+        velocity = (velocity - omega * step) * decay;
+    }
+
+    void render_precision_slider(ImDrawList* draw, ImVec2 start, float width, float height, const char* label,
+        const char* value, animation_state& anim, float low, float high, bool range)
+    {
+        const int frame = ImGui::GetFrameCount();
+        const float dt = ImGui::GetIO().DeltaTime;
+        const bool dragging = ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.f);
+        // Integer settings still move continuously under the pointer. On release the
+        // thumb settles onto the actual step without delaying the stored value.
+        if (dragging)
+        {
+            const float pointer = std::clamp((ImGui::GetIO().MousePos.x - start.x - option_inset)
+                / std::max(1.f, width - 2.f * option_inset), 0.f, 1.f);
+            if (range && anim.range_handle == 0) low = std::min(pointer, high);
+            else high = std::max(pointer, low);
+        }
+        if (anim.slider_frame != frame - 1 || dt > .2f || gui::ui_state::get_preferences().reduce_motion)
+        {
+            anim.slider_display = {low, high};
+            anim.slider_velocity = {};
+        }
+        else
+        {
+            // A shorter response during a drag keeps the thumb close to the cursor.
+            const float omega = dragging ? 96.f : 36.f;
+            if (range) advance_spring(anim.slider_display.x, anim.slider_velocity.x, low, omega, dt);
+            advance_spring(anim.slider_display.y, anim.slider_velocity.y, high, omega, dt);
+            low = std::min(anim.slider_display.x, anim.slider_display.y);
+            high = anim.slider_display.y;
+        }
+        anim.slider_frame = frame;
+        const float hover = anim.hover;
         const float left = start.x + option_inset;
         const float right = start.x + width - option_inset;
         const float y = start.y + height - 11.f;
         const auto accent = ImGui::GetStyleColorVec4(ImGuiCol_SliderGrabActive);
         auto* font = gui::ui_font ? gui::ui_font : ImGui::GetFont();
         auto* bold = gui::ui_bold_font ? gui::ui_bold_font : font;
-        const float val_size = 13.0f;
+        const float val_size = 15.f;
         const auto fitted = fit_option_value(bold, val_size, right - left, value);
         const float value_width = bold->CalcTextSizeA(val_size, FLT_MAX, 0.f, fitted.c_str()).x;
 
         draw_option_row(draw, start, width, height, hover);
-        draw_label_clipped(draw, font, 14.5f, {left, start.y + 6.f},
+        draw_label_clipped(draw, font, 15.f, {left, start.y + 6.f},
             right - value_width - 14.f,
             IM_COL32(226, 227, 236, 255), label);
 
-        // Value readout chip
-        const float val_y = start.y + 6.f;
-        const ImVec2 chip_min(right - value_width - 10.f, val_y - 1.f);
-        const ImVec2 chip_max(right, val_y + val_size + 3.f);
-        draw->AddRectFilled(chip_min, chip_max,
-            hover > 0.05f ? with_alpha(accent, 0.14f * hover) : IM_COL32(255, 255, 255, 8), 4.f);
-        draw_text_right(draw, bold, val_size, {right - 5.f, val_y + 0.5f},
-            hover > 0.05f ? with_alpha(accent, 1.f) : IM_COL32(180, 182, 196, 255), fitted.c_str());
+        draw_text_right(draw, bold, val_size, {right, start.y+7.f},
+            IM_COL32(222,222,226,230), fitted.c_str());
 
         // Track
         const float a = left + (right - left) * low;
@@ -124,14 +166,18 @@ namespace
         if (b > a)
             draw->AddRectFilled({a, y - 1.5f}, {b, y + 1.5f}, with_alpha(accent, 0.94f), 1.5f);
 
-        auto knob = [&](float x) {
-            if (hover > 0.01f)
-                draw->AddCircleFilled({x, y}, 7.5f, with_alpha(accent, 0.22f * hover), 16);
-            draw->AddCircleFilled({x, y}, 4.2f + hover * 0.7f, IM_COL32(246, 246, 250, 255), 16);
-            draw->AddCircle({x, y}, 4.2f + hover * 0.7f, with_alpha(accent, 0.9f), 16, 1.3f);
+        auto knob = [&](float x, float velocity) {
+            const float motion = std::min(1.f, std::abs(velocity) * .12f);
+            const float radius = 6.f + hover * .5f + motion * .55f;
+            if (hover + motion > .01f)
+            {
+                draw->AddCircleFilled({x, y}, radius + 4.f, with_alpha(accent, .05f * hover + .08f * motion), 32);
+                draw->AddCircleFilled({x, y}, radius + 1.75f, with_alpha(accent, .15f * hover + .15f * motion), 28);
+            }
+            draw->AddCircleFilled({x, y}, radius, IM_COL32(255,255,255,255), 28);
         };
-        if (range) knob(a);
-        knob(b);
+        if (range) knob(a, anim.slider_velocity.x);
+        knob(b, anim.slider_velocity.y);
     }
 
     template <typename T>
@@ -156,32 +202,13 @@ namespace
 
         if (held && ImGui::IsMouseDown(ImGuiMouseButton_Left))
         {
-            if (mouse.y >= start.y + 20.f)
+            if (mouse.y >= start.y + 20.f || ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.f))
             {
-                if (mouse.x < track_left)
-                {
-                    const T step = std::is_integral_v<T> ? T(1) : T((maximum - minimum) / T(100));
-                    const T next = std::max(minimum, T(*value - step));
-                    changed = next != *value;
-                    *value = next;
-                }
-                else if (mouse.x > track_right)
-                {
-                    const T step = std::is_integral_v<T> ? T(1) : T((maximum - minimum) / T(100));
-                    const T next = std::min(maximum, T(*value + step));
-                    changed = next != *value;
-                    *value = next;
-                }
-                else
-                {
-                    const float ratio = std::clamp((mouse.x - track_left) / std::max(1.f, track_right - track_left), 0.0f, 1.0f);
-                    T next = T(minimum + T((maximum - minimum) * ratio));
-                    if constexpr (std::is_integral_v<T>)
-                        next = T(std::lround(static_cast<double>(minimum) + static_cast<double>(maximum - minimum) * ratio));
-                    next = std::clamp(next, minimum, maximum);
-                    changed = next != *value;
-                    *value = next;
-                }
+                const float ratio = std::clamp((mouse.x - track_left) / std::max(1.f, track_right - track_left), 0.f, 1.f);
+                const double raw = minimum + static_cast<double>(maximum - minimum) * ratio;
+                const T next = std::is_integral_v<T> ? T(std::lround(raw)) : T(raw);
+                changed = next != *value;
+                *value = next;
             }
         }
 
@@ -195,7 +222,7 @@ namespace
         const float t = maximum > minimum
             ? std::clamp(static_cast<float>(*value - minimum) / static_cast<float>(maximum - minimum), 0.f, 1.f)
             : 0.f;
-        render_precision_slider(draw, start, width, height, label, value_text, anim.hover, 0.f, t, false);
+        render_precision_slider(draw, start, width, height, label, value_text, anim, 0.f, t, false);
         ImGui::PopID();
         return changed;
     }
@@ -228,7 +255,10 @@ namespace
             const float denom = std::max(0.0001f, static_cast<float>(maximum - minimum));
             const float low_ratio = static_cast<float>(value[0] - minimum) / denom;
             const float high_ratio = static_cast<float>(value[1] - minimum) / denom;
-            const int selected = std::abs(ratio - low_ratio) <= std::abs(ratio - high_ratio) ? 0 : 1;
+            if (ImGui::IsItemActivated())
+                anim.range_handle = low_ratio == high_ratio ? int(ratio > low_ratio)
+                    : int(std::abs(ratio - low_ratio) > std::abs(ratio - high_ratio));
+            const int selected = anim.range_handle;
             if (selected == 0) next = std::min(next, value[1]);
             else next = std::max(next, value[0]);
             changed = next != value[selected];
@@ -252,7 +282,7 @@ namespace
             return maximum > minimum ? std::clamp(static_cast<float>(v - minimum) / static_cast<float>(maximum - minimum), 0.f, 1.f) : 0.f;
         };
         render_precision_slider(ImGui::GetWindowDrawList(), start, width, height, label, combined,
-            anim.hover, ratio_of(value[0]), ratio_of(value[1]), true);
+            anim, ratio_of(value[0]), ratio_of(value[1]), true);
         ImGui::PopID();
         return changed;
     }
@@ -339,7 +369,7 @@ ImVec2 gui::page_header(const char* title, const char* subtitle)
     draw->AddRectFilled(start, ImVec2(start.x + 3.0f, start.y + 40.0f), with_alpha(accent, 0.90f), 1.5f);
     draw->AddText(title_font, 19.0f, ImVec2(start.x + 12.0f, start.y), IM_COL32(244, 244, 248, 255), title);
     if (subtitle && *subtitle)
-        draw->AddText(ImGui::GetFont(), 13.5f, ImVec2(start.x + 12.0f, start.y + 23.0f),
+        draw->AddText(ImGui::GetFont(), typography::caption, ImVec2(start.x + 12.0f, start.y + 23.0f),
             IM_COL32(126, 128, 142, 255), subtitle);
     ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, 48.0f));
     return start;
@@ -384,7 +414,7 @@ bool gui::icon_action(const char* id, const char* glyph, const char* fallback, c
 
     ImFont* font = icon_font ? icon_font : ImGui::GetFont();
     const char* text = icon_font && glyph && *glyph ? glyph : fallback;
-    const float text_size = icon_font ? 14.0f : 13.5f;
+    const float text_size = icon_font ? 14.0f : typography::caption;
     const ImVec2 extent = font->CalcTextSizeA(text_size, FLT_MAX, 0.0f, text);
     const ImU32 color = danger
         ? (hovered ? IM_COL32(248, 96, 112, 255) : IM_COL32(152, 154, 168, 255))
@@ -394,9 +424,7 @@ bool gui::icon_action(const char* id, const char* glyph, const char* fallback, c
             position.y + std::floor((size.y - extent.y) * 0.5f)), color, text);
     if (hovered && tooltip && *tooltip)
     {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted(tooltip);
-        ImGui::EndTooltip();
+        typography::tooltip(tooltip, ui_font);
     }
     ImGui::PopID();
     return clicked;
@@ -414,15 +442,16 @@ void gui::render_notifications()
         services::notifications::clear(); notification_renderer.clear(); return;
     }
     if (gui::loader_visible) { notification_renderer.clear(); return; }
+    const auto snapshot = services::notifications::collect();
+    if (snapshot.entries.empty()) { notification_renderer.clear(); return; }
     gui::notification_ui::appearance style;
     style.font = gui::ui_font;
     style.bold_font = gui::ui_bold_font;
     style.check_icon = gui::get_icon_texture(gui::icon_asset::check);
     style.cross_icon = gui::get_icon_texture(gui::icon_asset::cross);
-    style.accent = gui::get_dynamic_color().Value;
-    style.secondary = gui::get_dynamic_color(40).Value;
+    style.accent = gui::themes_page::ui_accent().Value;
     style.reduce_motion = gui::ui_state::get_preferences().reduce_motion;
-    notification_renderer.render(services::notifications::collect(), *ImGui::GetMainViewport(), style);
+    notification_renderer.render(snapshot, *ImGui::GetMainViewport(), style);
 }
 
 void gui::reset_widget_runtime_state()
@@ -471,14 +500,14 @@ bool gui::option_toggle(const char* label, bool* value, bool highlight_row)
     ImFont* font = gui::ui_font ? gui::ui_font : ImGui::GetFont();
     draw_option_row(draw, start, width, height, highlight_row ? anim.hover : 0.f);
 
-    const float track_h = 18.f;
-    const float track_w = 34.f;
+    const float track_h = 16.f;
+    const float track_w = 30.f;
     const float travel = track_w - track_h;
     const float right = start.x + width - option_inset;
     const float top = std::floor(start.y + (height - track_h) * 0.5f);
 
-    draw_label_clipped(draw, font, 14.5f,
-        ImVec2(start.x + option_inset, std::floor(start.y + (height - 14.5f) * 0.5f)),
+    draw_label_clipped(draw, font, 15.f,
+        ImVec2(start.x + option_inset, std::floor(start.y + (height - 15.f) * 0.5f)),
         right - track_w - 12.f,
         *value || hovered ? IM_COL32(240, 241, 247, 255) : IM_COL32(198, 200, 212, 255), label);
 
@@ -496,8 +525,8 @@ bool gui::option_toggle(const char* label, bool* value, bool highlight_row)
     draw->AddRect(track_min, track_max,
         eased > 0.15f ? with_alpha(on, 0.55f * eased) : IM_COL32(255, 255, 255, hovered ? 36 : 20), radius);
 
-    const float knob_r = track_h * 0.5f - 3.0f;
-    const float knob_x = std::floor(track_min.x + radius + eased * travel);
+    const float knob_r = track_h * 0.5f - 2.0f;
+    const float knob_x = track_min.x + radius + eased * travel;
     const float knob_y = std::floor(track_min.y + radius);
     draw->AddCircleFilled(ImVec2(knob_x, knob_y), knob_r,
         eased > 0.25f ? IM_COL32(250, 250, 254, 255) : IM_COL32(182, 184, 198, 255), 16);
@@ -526,10 +555,82 @@ bool gui::option_range(const char* label, int value[2], int minimum, int maximum
     return range_slider(label, value, minimum, maximum, format);
 }
 
+int gui::option_list(const char* label, std::span<const list_choice> choices)
+{
+    if (choices.empty()) return -1;
+    ImGui::PushID(label);
+    const auto start = ImGui::GetCursorScreenPos();
+    const float width = std::max(120.f, ImGui::GetContentRegionAvail().x - option_right_gutter);
+    auto* font = ui_font ? ui_font : ImGui::GetFont();
+    auto* draw = ImGui::GetWindowDrawList();
+    draw_label_clipped(draw, font, 15.f, {start.x + option_inset, start.y + 6},
+        start.x + width - option_inset, IM_COL32(255,255,255,204), label);
+    constexpr float row = 25.f, padding = 7.f;
+    const float y = start.y + 32.f;
+    const float bottom = y + row * static_cast<float>(choices.size()) + 2 * padding;
+    draw->AddRectFilled({start.x, y}, {start.x + width, bottom}, IM_COL32(10,10,13,86), 14);
+    int clicked = -1, selected = -1;
+    for (int i = 0; i < static_cast<int>(choices.size()); ++i)
+    {
+        const auto& choice = choices[i];
+        ImGui::PushID(i);
+        const ImVec2 at{start.x + 4, y + padding + i * row};
+        ImGui::SetCursorScreenPos(at);
+        if (ImGui::InvisibleButton("##choice", {width - 8, row})) clicked = i;
+        const bool hover = ImGui::IsItemHovered();
+        if (hover)
+        {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (choice.tooltip) typography::tooltip(choice.tooltip, font);
+        }
+        if (choice.active) selected = i;
+        const ImU32 color = choice.danger ? IM_COL32(245,104,119,255)
+            : (hover || choice.active ? IM_COL32_WHITE : IM_COL32(255,255,255,207));
+        draw_label_clipped(draw, font, 15, {at.x+31,at.y+5}, start.x+width-10, color, choice.label);
+        ImGui::PopID();
+    }
+    // Animate in row coordinates so scrolling and panel movement carry the check with them.
+    if (clicked >= 0) selected = choices[clicked].danger ? -1 : clicked;
+    if (selected >= 0)
+    {
+        auto& motion = animations[ImGui::GetID("##list_check")];
+        const int frame = ImGui::GetFrameCount();
+        const float dt = ImGui::GetIO().DeltaTime;
+        const float target = static_cast<float>(selected);
+        if (motion.check_frame != frame - 1 || dt > .2f || ui_state::get_preferences().reduce_motion)
+        {
+            motion.check_row = target;
+            motion.check_velocity = 0.f;
+        }
+        else
+            advance_spring(motion.check_row, motion.check_velocity, target, 34.f, dt);
+        motion.check_frame = frame;
+        const float x = start.x + 14.f;
+        const float cy = y + padding + motion.check_row * row + 13.f;
+        const ImVec2 check[]{{x,cy},{x+3,cy+3},{x+9,cy-3}};
+        draw->AddPolyline(check, 3, IM_COL32_WHITE, 0, 1.3f);
+    }
+    ImGui::SetCursorScreenPos({start.x, bottom});
+    ImGui::Dummy({0, 4});
+    ImGui::PopID();
+    return clicked;
+}
+
 bool gui::option_combo(const char* label, int* current_item, const char* const items[], int item_count, int popup_max_height_in_items)
 {
     if (!current_item || !items || item_count <= 0) return false;
     *current_item = std::clamp(*current_item, 0, item_count - 1);
+    constexpr int inline_limit = 10;
+    if (item_count <= inline_limit && ImGui::GetContentRegionAvail().x <= 300.f)
+    {
+        list_choice choices[inline_limit]{};
+        for (int i = 0; i < item_count; ++i)
+            choices[i] = {items[i], items[i], i == *current_item};
+        const int clicked = option_list(label, {choices, static_cast<std::size_t>(item_count)});
+        if (clicked < 0 || clicked == *current_item) return false;
+        *current_item = clicked;
+        return true;
+    }
     ImGui::PushID(label);
     const ImGuiID id = ImGui::GetID("##option_combo");
     animation_state& anim = animations[id];
@@ -568,8 +669,8 @@ bool gui::option_combo(const char* label, int* current_item, const char* const i
     draw->AddRect(control_min, control_max,
         open ? with_alpha(accent, 0.60f) : (hovered ? IM_COL32(255, 255, 255, 34) : IM_COL32(255, 255, 255, 18)), 6.f);
 
-    draw_label_clipped(draw, font, 14.5f,
-        ImVec2(start.x + option_inset, start.y + (stacked ? 5.f : std::floor((row_height - 14.5f) * 0.5f))),
+    draw_label_clipped(draw, font, 15.f,
+        ImVec2(start.x + option_inset, start.y + (stacked ? 5.f : std::floor((row_height - 15.f) * 0.5f))),
         stacked ? control_right : std::max(start.x + option_inset, control_left - 10.f),
         IM_COL32(226, 227, 236, 255), label);
 
@@ -641,15 +742,15 @@ bool gui::option_color(const char* label, float color[4], ImGuiColorEditFlags)
     ImGui::InvisibleButton("##option_color", ImVec2(width, height));
     const bool hovered = ImGui::IsItemHovered();
     if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    if (ImGui::IsItemClicked()) anim.color_open = !anim.color_open;
-    anim.hover = gui::approach(anim.hover, hovered || anim.color_open ? 1.0f : 0.0f, 16.f);
-    anim.color_popup = gui::approach(anim.color_popup, anim.color_open ? 1.0f : 0.0f, 18.0f);
+    const bool open = ImGui::IsItemClicked();
+    const bool active = open || ImGui::IsPopupOpen("##color_picker");
+    anim.hover = gui::approach(anim.hover, hovered || active ? 1.0f : 0.0f, 16.f);
 
     ImDrawList* draw = ImGui::GetWindowDrawList();
     ImFont* font = gui::ui_font ? gui::ui_font : ImGui::GetFont();
     draw_option_row(draw, start, width, height, anim.hover);
-    draw_label_clipped(draw, font, 14.5f,
-        ImVec2(start.x + option_inset, std::floor(start.y + (height - 14.5f) * 0.5f)),
+    draw_label_clipped(draw, font, 15.f,
+        ImVec2(start.x + option_inset, std::floor(start.y + (height - 15.f) * 0.5f)),
         start.x + width - 54.f, IM_COL32(226, 227, 236, 255), label);
 
     const float sw_h = 18.f;
@@ -657,91 +758,15 @@ bool gui::option_color(const char* label, float color[4], ImGuiColorEditFlags)
     const ImVec2 swatch_min(start.x + width - option_inset - 34.f, sw_y);
     const ImVec2 swatch_max(start.x + width - option_inset, sw_y + sw_h);
     draw->AddRectFilled(swatch_min, swatch_max, ImGui::ColorConvertFloat4ToU32(ImVec4(color[0], color[1], color[2], color[3])), 5.0f);
-    draw->AddRect(swatch_min, swatch_max, anim.color_open ? IM_COL32(255, 255, 255, 110) : IM_COL32(255, 255, 255, 38), 5.0f);
+    draw->AddRect(swatch_min, swatch_max, active ? IM_COL32(255, 255, 255, 110) : IM_COL32(255, 255, 255, 38), 5.0f);
 
-    const float eased = anim.color_popup * anim.color_popup * (3.0f - 2.0f * anim.color_popup);
-    bool changed = false;
-    if (eased > 0.01f)
-    {
-        const float panel_height = 186.0f * eased;
-        const ImVec2 panel_min(start.x + 2.f, start.y + height + 4.0f);
-        const ImVec2 panel_max(start.x + width - 2.f, panel_min.y + panel_height);
-        draw->PushClipRect(panel_min, panel_max, true);
-        draw->AddRectFilled(panel_min, panel_max, IM_COL32(12, 12, 16, static_cast<int>(250.0f * eased)), 8.0f);
-        draw->AddRect(panel_min, panel_max, IM_COL32(255, 255, 255, static_cast<int>(22.0f * eased)), 8.0f);
-
-        float hue = 0.0f, saturation = 0.0f, value = 0.0f;
-        ImGui::ColorConvertRGBtoHSV(color[0], color[1], color[2], hue, saturation, value);
-        if (saturation <= 0.0001f) hue = 0.58f;
-        float hue_r = 1.0f, hue_g = 0.0f, hue_b = 0.0f;
-        ImGui::ColorConvertHSVtoRGB(hue, 1.0f, 1.0f, hue_r, hue_g, hue_b);
-
-        const ImVec2 sv_min(panel_min.x + 10.0f, panel_min.y + 10.0f);
-        const ImVec2 sv_max(panel_max.x - 32.0f, panel_min.y + 126.0f);
-        draw->AddRectFilledMultiColor(sv_min, sv_max, IM_COL32_WHITE,
-            ImGui::ColorConvertFloat4ToU32(ImVec4(hue_r, hue_g, hue_b, 1.0f)), IM_COL32_BLACK, IM_COL32_BLACK);
-        draw->AddRect(sv_min, sv_max, IM_COL32(255, 255, 255, 22), 2.f);
-        ImGui::SetCursorScreenPos(sv_min);
-        ImGui::InvisibleButton("##sv", ImVec2(sv_max.x - sv_min.x, sv_max.y - sv_min.y));
-        if (ImGui::IsItemActive())
-        {
-            saturation = std::clamp((ImGui::GetIO().MousePos.x - sv_min.x) / std::max(1.f, sv_max.x - sv_min.x), 0.0f, 1.0f);
-            value = 1.0f - std::clamp((ImGui::GetIO().MousePos.y - sv_min.y) / std::max(1.f, sv_max.y - sv_min.y), 0.0f, 1.0f);
-            ImGui::ColorConvertHSVtoRGB(hue, saturation, value, color[0], color[1], color[2]);
-            changed = true;
-        }
-        draw->AddCircle(ImVec2(sv_min.x + saturation * (sv_max.x - sv_min.x),
-            sv_min.y + (1.0f - value) * (sv_max.y - sv_min.y)), 5.0f, IM_COL32_WHITE, 16, 1.5f);
-
-        const ImVec2 hue_min(sv_max.x + 10.0f, sv_min.y);
-        const ImVec2 hue_max(hue_min.x + 12.0f, sv_max.y);
-        static constexpr ImU32 hue_colors[] = {
-            IM_COL32(255,0,0,255), IM_COL32(255,255,0,255), IM_COL32(0,255,0,255),
-            IM_COL32(0,255,255,255), IM_COL32(0,0,255,255), IM_COL32(255,0,255,255), IM_COL32(255,0,0,255)
-        };
-        for (int index = 0; index < 6; ++index)
-        {
-            const float y0 = hue_min.y + (hue_max.y - hue_min.y) * (static_cast<float>(index) / 6.0f);
-            const float y1 = hue_min.y + (hue_max.y - hue_min.y) * (static_cast<float>(index + 1) / 6.0f);
-            draw->AddRectFilledMultiColor(ImVec2(hue_min.x, y0), ImVec2(hue_max.x, y1),
-                hue_colors[index], hue_colors[index], hue_colors[index + 1], hue_colors[index + 1]);
-        }
-        ImGui::SetCursorScreenPos(hue_min);
-        ImGui::InvisibleButton("##hue", ImVec2(hue_max.x - hue_min.x, hue_max.y - hue_min.y));
-        if (ImGui::IsItemActive())
-        {
-            hue = std::clamp((ImGui::GetIO().MousePos.y - hue_min.y) / std::max(1.f, hue_max.y - hue_min.y), 0.0f, 1.0f);
-            ImGui::ColorConvertHSVtoRGB(hue, saturation, value, color[0], color[1], color[2]);
-            changed = true;
-        }
-        const float hue_y = hue_min.y + hue * (hue_max.y - hue_min.y);
-        draw->AddRect(ImVec2(hue_min.x - 2.0f, hue_y - 2.0f), ImVec2(hue_max.x + 2.0f, hue_y + 2.0f), IM_COL32_WHITE, 1.5f);
-
-        const ImVec2 alpha_min(panel_min.x + 10.0f, panel_min.y + 138.0f);
-        const ImVec2 alpha_max(panel_max.x - 10.0f, panel_min.y + 148.0f);
-        const ImU32 transparent = ImGui::ColorConvertFloat4ToU32(ImVec4(color[0], color[1], color[2], 0.0f));
-        const ImU32 opaque = ImGui::ColorConvertFloat4ToU32(ImVec4(color[0], color[1], color[2], 1.0f));
-        draw->AddRectFilledMultiColor(alpha_min, alpha_max, transparent, opaque, opaque, transparent);
-        draw->AddRect(alpha_min, alpha_max, IM_COL32(255, 255, 255, 22), 2.f);
-        ImGui::SetCursorScreenPos(alpha_min);
-        ImGui::InvisibleButton("##alpha", ImVec2(alpha_max.x - alpha_min.x, alpha_max.y - alpha_min.y));
-        if (ImGui::IsItemActive())
-        {
-            color[3] = std::clamp((ImGui::GetIO().MousePos.x - alpha_min.x) / std::max(1.f, alpha_max.x - alpha_min.x), 0.0f, 1.0f);
-            changed = true;
-        }
-        const float alpha_x = alpha_min.x + color[3] * (alpha_max.x - alpha_min.x);
-        draw->AddCircleFilled(ImVec2(alpha_x, (alpha_min.y + alpha_max.y) * 0.5f), 4.5f, IM_COL32_WHITE, 16);
-
-        char hex[20]{};
-        std::snprintf(hex, sizeof(hex), "#%02X%02X%02X   %d%%",
-            static_cast<int>(color[0] * 255.0f), static_cast<int>(color[1] * 255.0f),
-            static_cast<int>(color[2] * 255.0f), static_cast<int>(color[3] * 100.0f));
-        draw->AddText(font, 13.0f, ImVec2(panel_min.x + 10.0f, panel_min.y + 159.0f),
-            IM_COL32(174, 176, 190, static_cast<int>(255.0f * eased)), hex);
-        draw->PopClipRect();
-        ImGui::SetCursorScreenPos(ImVec2(start.x, panel_max.y + 6.0f));
-        ImGui::Dummy(ImVec2(0.f, 0.f));
+    ImVec4 current(color[0], color[1], color[2], color[3]);
+    const bool changed = themes_page::color_popup(start, {start.x + width, start.y}, open, current, current);
+    if (changed) {
+        color[0] = current.x;
+        color[1] = current.y;
+        color[2] = current.z;
+        color[3] = current.w;
     }
     ImGui::PopID();
     return changed;
@@ -755,11 +780,11 @@ void gui::option_section(const char* label)
     const float avail = (std::max)(60.0f, ImGui::GetContentRegionAvail().x);
     ImFont* font = gui::ui_bold_font ? gui::ui_bold_font : ImGui::GetFont();
     const char* end = visible_end(label);
-    const float text_size = 12.0f;
+    const float text_size = typography::caption;
     const ImVec2 extent = font->CalcTextSizeA(text_size, FLT_MAX, 0.0f, label, end);
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddText(font, text_size, ImVec2(position.x + option_inset, position.y),
-        IM_COL32(128, 130, 146, 255), label, end);
+        IM_COL32(173, 176, 194, 255), label, end);
     const float line_start = position.x + option_inset + extent.x + 10.f;
     const float line_end = position.x + avail - option_inset;
     if (line_end > line_start + 8.0f)
@@ -775,21 +800,7 @@ void gui::option_tooltip(const char* text)
 {
     if (!text || !*text) return;
     if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_NoSharedDelay)) return;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 7.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.055f, 0.055f, 0.072f, 0.98f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 1.0f, 1.0f, 0.14f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.88f, 0.88f, 0.92f, 1.0f));
-    if (ImGui::BeginTooltip())
-    {
-        ImGui::PushTextWrapPos(240.0f);
-        ImGui::TextUnformatted(text);
-        ImGui::PopTextWrapPos();
-        ImGui::EndTooltip();
-    }
-    ImGui::PopStyleColor(3);
-    ImGui::PopStyleVar(3);
+    typography::tooltip(text, ui_font);
 }
 
 void gui::conflict_banner(const char* title, const char* detail)
@@ -804,7 +815,7 @@ void gui::conflict_banner(const char* title, const char* detail)
     const float title_h = (title && *title)
         ? bold->CalcTextSizeA(typography::caption, FLT_MAX, text_wrap, title).y
         : 0.0f;
-    const float body_h = regular->CalcTextSizeA(13.5f, FLT_MAX, text_wrap, detail).y;
+    const float body_h = regular->CalcTextSizeA(typography::caption, FLT_MAX, text_wrap, detail).y;
     const float total_h = std::ceil(16.0f + (title_h > 0.0f ? title_h + 3.0f : 0.0f) + body_h);
 
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
@@ -819,11 +830,11 @@ void gui::conflict_banner(const char* title, const char* detail)
     float y = min_p.y + 8.0f;
     if (title && *title)
     {
-        draw->AddText(bold, 13.5f, ImVec2(min_p.x + 12.0f, y),
+        draw->AddText(bold, typography::caption, ImVec2(min_p.x + 12.0f, y),
             IM_COL32(255, 206, 126, 255), title);
         y += title_h + 3.0f;
     }
-    draw->AddText(regular, 13.5f, ImVec2(min_p.x + 12.0f, y),
+    draw->AddText(regular, typography::caption, ImVec2(min_p.x + 12.0f, y),
         IM_COL32(236, 224, 202, 235), detail, nullptr, text_wrap);
     ImGui::Dummy(ImVec2(avail, total_h + 8.0f));
 }

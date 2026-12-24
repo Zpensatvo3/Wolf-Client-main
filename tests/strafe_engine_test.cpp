@@ -1,30 +1,24 @@
 #include "../src/modules/misc/strafe_engine.hpp"
 #include <cassert>
-#include <cmath>
+#include <cstdint>
 #include <iostream>
-#include <limits>
-#include <random>
+#include <set>
+#include <vector>
 
 namespace
 {
     using namespace modules::strafe_logic;
 
-    bool approx(double a, double b, double eps = 1e-6)
-    {
-        return std::abs(a - b) <= eps;
-    }
-
-    observation airborne_forward()
+    observation sprinting_forward(int tick = 0)
     {
         observation state;
-        state.active = state.focused = state.alive = true;
+        state.active = true;
+        state.focused = true;
+        state.alive = true;
         state.grounded = false;
         state.sprinting = true;
-        state.yaw_deg = 0.0f; // Looking +Z (south)
-        state.forward = 1.0f;
-        state.sideways = 0.0f;
-        state.directional_pressed = true;
-        state.motion = {0.25, 0.12, 0.0}; // Moving +X, wants +Z
+        state.forward_pressed = true;
+        state.tick_age = tick;
         return state;
     }
 }
@@ -32,244 +26,177 @@ namespace
 int main()
 {
     using namespace modules::strafe_logic;
-    engine eng;
-    config cfg;
 
-    // 1. Instant mode redirects horizontal speed to exact Minecraft yaw + input direction, preserving speed and Y.
+    // 1. Fixed cadence: holds A for hold_ticks, inserts 1 neutral gap tick, then holds D for hold_ticks, never both.
     {
-        cfg.mode = profile::instant;
-        cfg.air_strength = 100;
-        auto state = airborne_forward();
-        const auto next = eng.update(state, cfg);
-        assert(next.has_value());
-        assert(approx(next->x, 0.0) && approx(next->z, 0.25) && next->y == state.motion.y);
+        engine eng{12345ULL};
+        config cfg;
+        cfg.mode = profile::normal;
+        cfg.hold_ticks = 3;
+        cfg.jitter_ticks = 0;
+        cfg.natural_gap = true;
+        cfg.sprint_only = false;
 
-        // Moving left (A = sideways +1) while facing south (yaw=0) => +X.
-        state.forward = 0.0f;
-        state.sideways = 1.0f;
-        state.motion = {0.0, -0.35, 0.30};
-        const auto left = eng.update(state, cfg);
-        assert(left.has_value());
-        assert(approx(left->x, 0.30) && approx(left->z, 0.0) && left->y == state.motion.y);
-
-        // Facing west (yaw=90), forward (W) => -X.
-        state.yaw_deg = 90.0f;
-        state.forward = 1.0f;
-        state.sideways = 0.0f;
-        state.motion = {0.0, 0.0, 0.28};
-        const auto west = eng.update(state, cfg);
-        assert(west.has_value());
-        assert(approx(west->x, -0.28) && approx(west->z, 0.0));
-
-        // Diagonal W+A at yaw=0 => (+1/sqrt(2), +1/sqrt(2)).
-        state.yaw_deg = 0.0f;
-        state.forward = 1.0f;
-        state.sideways = 1.0f;
-        state.motion = {0.0, 0.0, -0.20};
-        const auto diag = eng.update(state, cfg);
-        assert(diag.has_value());
-        const double expected = 0.20 / std::sqrt(2.0);
-        assert(approx(diag->x, expected) && approx(diag->z, expected));
-        assert(approx(std::hypot(diag->x, diag->z), 0.20));
+        std::vector<decision> seq;
+        for (int t = 0; t < 8; ++t)
+        {
+            const auto d = eng.update(sprinting_forward(t), cfg);
+            assert(!(d.left && d.right)); // Mutual exclusion invariant
+            seq.push_back(d);
+        }
+        // Starts on either side cleanly; holds 3 ticks, 1 neutral tick, then 3 ticks on opposite side.
+        const decision first = seq[0];
+        assert(first.left != first.right);
+        assert(seq[1] == first && seq[2] == first);
+        assert(seq[3] == (decision{false, false}));
+        const decision second{!first.left, !first.right};
+        assert(seq[4] == second && seq[5] == second && seq[6] == second);
+        assert(seq[7] == (decision{false, false}));
     }
 
-    // 2. Smooth mode rotates halfway at 50% strength and preserves speed magnitude.
+    // 2. FPS-independent tick gating via tick_age (same tick_age never advances hold counters).
     {
-        eng.reset();
-        cfg = config{};
-        cfg.mode = profile::smooth;
-        cfg.air_strength = 50;
-        auto state = airborne_forward(); // Moving +X, wants +Z (90 deg turn)
-        const auto next = eng.update(state, cfg);
-        assert(next.has_value());
-        const double expected = 0.25 / std::sqrt(2.0);
-        assert(approx(next->x, expected) && approx(next->z, expected));
-        assert(approx(std::hypot(next->x, next->z), 0.25));
-    }
-
-    // 3. Strict mode clamps angular delta to max_turn_deg before scaling by strength.
-    {
-        eng.reset();
-        cfg = config{};
-        cfg.mode = profile::strict;
-        cfg.air_strength = 100;
-        cfg.max_turn_deg = 15;
-        auto state = airborne_forward(); // 90 deg difference
-        const auto next = eng.update(state, cfg);
-        assert(next.has_value());
-        const double angle = std::atan2(next->z, next->x) / kDegToRad;
-        assert(approx(angle, 15.0, 1e-4));
-        assert(approx(std::hypot(next->x, next->z), 0.25));
-    }
-
-    // 4. FPS-independent tick gating via tick_age (at most one write per game tick).
-    {
-        eng.reset();
-        cfg = config{};
-        cfg.mode = profile::strict;
-        cfg.air_strength = 100;
-        cfg.max_turn_deg = 20;
-        auto state = airborne_forward();
-        state.tick_age = 100;
-        assert(eng.update(state, cfg).has_value());
-        // Additional render frames in the same tick are skipped.
-        assert(!eng.update(state, cfg));
-        assert(!eng.update(state, cfg));
-        // Next game tick runs again.
+        engine eng{42ULL};
+        config cfg;
+        cfg.hold_ticks = 2;
+        cfg.jitter_ticks = 0;
+        cfg.natural_gap = false;
+        auto state = sprinting_forward(100);
+        const auto d0 = eng.update(state, cfg);
+        assert(d0.left || d0.right);
+        // Repeated polls in the same tick return identical decision and don't consume hold ticks.
+        for (int r = 0; r < 10; ++r)
+            assert(eng.update(state, cfg) == d0);
         state.tick_age = 101;
-        assert(eng.update(state, cfg).has_value());
+        assert(eng.update(state, cfg) == d0); // 2nd tick of side 1
+        state.tick_age = 102;
+        const auto d2 = eng.update(state, cfg);
+        assert(d2 == (decision{!d0.left, !d0.right})); // Switches cleanly on tick 3
     }
 
-    // 5. 180-degree reversal keeps a consistent turn sign without oscillating.
+    // 3. Jitter produces varied hold durations and avoids mechanical fixed intervals.
     {
-        eng.reset();
-        cfg = config{};
-        cfg.mode = profile::strict;
-        cfg.air_strength = 100;
-        cfg.max_turn_deg = 30;
-        auto state = airborne_forward();
-        // Establish negative turn sign first (+Z moving, wants +X => -90 deg).
-        state.yaw_deg = -90.0f; // forward => +X
-        state.motion = {0.0, 0.0, 0.25};
-        assert(eng.update(state, cfg).has_value());
+        engine eng{777ULL};
+        config cfg;
+        cfg.mode = profile::normal;
+        cfg.hold_ticks = 4;
+        cfg.jitter_ticks = 4;
+        cfg.natural_gap = true;
 
-        // Now exact 180 reversal: moving +Z, wants -Z. Should turn consistently using last negative sign.
-        state.yaw_deg = 180.0f; // forward => -Z
-        state.motion = {0.0, 0.0, 0.25};
-        const auto rev1 = eng.update(state, cfg);
-        const auto rev2 = eng.update(state, cfg);
-        assert(rev1.has_value() && rev2.has_value());
-        assert(rev1->x > 0.0 && rev2->x > 0.0); // Same side both times (no oscillation).
+        std::set<int> durations;
+        int run_len = 0;
+        decision prev{};
+        for (int t = 0; t < 160; ++t)
+        {
+            const auto d = eng.update(sprinting_forward(t), cfg);
+            assert(!(d.left && d.right));
+            if (d.left || d.right)
+            {
+                if (d == prev) ++run_len;
+                else
+                {
+                    if (run_len > 0) durations.insert(run_len);
+                    prev = d;
+                    run_len = 1;
+                }
+            }
+            else if (run_len > 0)
+            {
+                durations.insert(run_len);
+                prev = {};
+                run_len = 0;
+            }
+        }
+        assert(durations.size() >= 3);
     }
 
-    // 6. Separate ground vs air strength, minimum horizontal speed threshold and aligned check.
+    // 4. Air Only and Combat modes respect ground / attack window rules.
     {
+        engine eng{99ULL};
+        config cfg;
+        cfg.mode = profile::air_only;
+        cfg.jitter_ticks = 0;
+        auto ground = sprinting_forward(0);
+        ground.grounded = true;
+        assert(eng.update(ground, cfg) == (decision{false, false}));
+        ground.tick_age = 1;
+        ground.grounded = false;
+        const auto air_d = eng.update(ground, cfg);
+        assert(air_d.left || air_d.right);
+
         eng.reset();
-        cfg = config{};
-        cfg.air_strength = 80;
-        cfg.ground_strength = 0;
-        auto state = airborne_forward();
-        state.grounded = true;
-        assert(!eng.update(state, cfg));
-        state.grounded = false;
-        assert(eng.update(state, cfg).has_value());
-
-        auto aligned = airborne_forward();
-        aligned.motion = {0.0, 0.0, 0.28};
-        assert(!eng.update(aligned, cfg));
-
-        auto creeping = airborne_forward();
-        creeping.motion = {0.005, 0.0, 0.0}; // Below kMinHorizontalSpeed (0.015)
-        assert(!eng.update(creeping, cfg));
+        cfg.mode = profile::combat;
+        auto idle = sprinting_forward(0);
+        idle.attacking = false;
+        assert(eng.update(idle, cfg) == (decision{false, false}));
+        auto fighting = sprinting_forward(1);
+        fighting.attacking = true;
+        const auto fight_d = eng.update(fighting, cfg);
+        assert(fight_d.left || fight_d.right);
+        // Remains active inside kCombatWindowTicks after last swing, then stops.
+        for (int t = 2; t <= 1 + kCombatWindowTicks; ++t)
+        {
+            auto post = sprinting_forward(t);
+            post.attacking = false;
+            const auto w = eng.update(post, cfg);
+            assert(!(w.left && w.right));
+        }
+        auto expired = sprinting_forward(2 + kCombatWindowTicks);
+        expired.attacking = false;
+        assert(eng.update(expired, cfg) == (decision{false, false}));
     }
 
-    // 7. Environment, swimming, using_item, hurt + hurt_grace_ticks, sneak, sprint_only and NaN guards.
+    // 5. Immediate manual priority (A/D/S/no-W) + sprint_only + hurt grace + environment guards.
     {
-        eng.reset();
-        cfg = config{};
+        engine eng{55ULL};
+        config cfg;
+        cfg.hold_ticks = 5;
+        cfg.jitter_ticks = 0;
+        cfg.sprint_only = true;
         cfg.pause_on_hurt = true;
         cfg.hurt_grace_ticks = 2;
         cfg.pause_while_sneaking = true;
         cfg.pause_while_using_item = true;
-        auto base = airborne_forward();
+
+        int tick = 0;
+        const auto base = [&]() { return sprinting_forward(tick++); };
+
+        auto ml = base(); ml.manual_left = true;
+        assert(eng.update(ml, cfg) == (decision{false, false}));
+        auto mr = base(); mr.manual_right = true;
+        assert(eng.update(mr, cfg) == (decision{false, false}));
+        auto back = base(); back.back_pressed = true;
+        assert(eng.update(back, cfg) == (decision{false, false}));
+        auto now = base(); now.forward_pressed = false;
+        assert(eng.update(now, cfg) == (decision{false, false}));
+        auto nosprint = base(); nosprint.sprinting = false;
+        assert(eng.update(nosprint, cfg) == (decision{false, false}));
 
         for (const auto field : {&observation::active, &observation::focused, &observation::alive})
         {
-            auto blocked = base;
-            blocked.*field = false;
-            assert(!eng.update(blocked, cfg));
+            auto b = base();
+            b.*field = false;
+            assert(eng.update(b, cfg) == (decision{false, false}));
         }
         for (const auto field : {&observation::screen_open, &observation::in_water, &observation::in_lava,
             &observation::swimming, &observation::climbing, &observation::gliding, &observation::riding,
             &observation::flying, &observation::sneaking, &observation::using_item})
         {
-            auto blocked = base;
-            blocked.*field = true;
-            assert(!eng.update(blocked, cfg));
+            auto b = base();
+            b.*field = true;
+            assert(eng.update(b, cfg) == (decision{false, false}));
         }
 
-        // Hurt + 2-tick grace window after hurt_time clears.
-        eng.reset();
-        auto hurt = base;
-        hurt.tick_age = 10;
+        // Hurt + 2-tick grace window.
+        auto hurt = base();
         hurt.hurt_time = 6;
-        assert(!eng.update(hurt, cfg));
-        hurt.hurt_time = 0;
-        hurt.tick_age = 11;
-        assert(!eng.update(hurt, cfg)); // Grace tick 1
-        hurt.tick_age = 12;
-        assert(!eng.update(hurt, cfg)); // Grace tick 2
-        hurt.tick_age = 13;
-        assert(eng.update(hurt, cfg).has_value()); // Resumes cleanly
-
-        cfg.pause_on_hurt = false;
-        hurt.hurt_time = 6;
-        hurt.tick_age = 14;
-        assert(eng.update(hurt, cfg).has_value());
-
-        cfg = config{};
-        cfg.sprint_only = true;
-        auto walking = base;
-        walking.sprinting = false;
-        assert(!eng.update(walking, cfg));
-        walking.sprinting = true;
-        assert(eng.update(walking, cfg).has_value());
-
-        const double invalids[]{std::numeric_limits<double>::quiet_NaN(),
-            std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
-        for (double bad : invalids)
-        {
-            auto broken = base;
-            broken.yaw_deg = static_cast<float>(bad);
-            assert(!eng.update(broken, config{}));
-            broken = base;
-            broken.motion.x = bad;
-            assert(!eng.update(broken, config{}));
-        }
+        assert(eng.update(hurt, cfg) == (decision{false, false}));
+        assert(eng.update(base(), cfg) == (decision{false, false})); // Grace 1
+        assert(eng.update(base(), cfg) == (decision{false, false})); // Grace 2
+        const auto resumed = eng.update(base(), cfg);
+        assert(resumed.left || resumed.right);
     }
 
-    // 8. Optional stop_on_release zeroes grounded horizontal drift once per release.
-    {
-        eng.reset();
-        cfg = config{};
-        cfg.stop_on_release = true;
-        auto grounded = airborne_forward();
-        grounded.grounded = true;
-        grounded.motion = {0.15, -0.0784, 0.10};
-        assert(eng.update(grounded, cfg).has_value());
-
-        auto released = grounded;
-        released.forward = released.sideways = 0.0f;
-        released.directional_pressed = false;
-        const auto stopped = eng.update(released, cfg);
-        assert(stopped.has_value() && stopped->x == 0.0 && stopped->z == 0.0 && stopped->y == released.motion.y);
-        assert(!eng.update(released, cfg));
-    }
-
-    // 9. Randomized speed & vertical preservation stress test.
-    {
-        eng.reset();
-        std::mt19937_64 rng{42};
-        std::uniform_real_distribution<double> vel(-2.0, 2.0);
-        std::uniform_real_distribution<float> yaw(-360.0f, 360.0f);
-        cfg = config{};
-        cfg.mode = profile::smooth;
-        cfg.air_strength = 65;
-        for (int i = 0; i < 500; ++i)
-        {
-            auto state = airborne_forward();
-            state.tick_age = i;
-            state.yaw_deg = yaw(rng);
-            state.motion = {vel(rng), vel(rng), vel(rng)};
-            const double before_speed = std::hypot(state.motion.x, state.motion.z);
-            if (const auto next = eng.update(state, cfg))
-            {
-                assert(next->y == state.motion.y);
-                assert(approx(std::hypot(next->x, next->z), before_speed, 1e-6));
-            }
-        }
-    }
-
-    std::cout << "Strafe: tick gating, 180-deg stability, hurt grace, swimming/item guards and speed/Y preservation passed\n";
+    std::cout << "Strafe: input-only A/D weave, jitter variance, tick gating, manual yield and safety guards passed\n";
     return 0;
 }

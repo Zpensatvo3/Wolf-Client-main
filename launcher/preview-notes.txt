@@ -1,0 +1,3 @@
+•  TriggerBot and Shield Breaker now coordinate axe swaps.
+•  Adaptive aim follows the nearest visible body zone.
+•  Smoother sliders and improved text rendering across the interface.

@@ -19,6 +19,7 @@ void services::notifications::configure(bool enabled, module_settings::notificat
 {
     std::lock_guard lock(mutex);
     if (!enabled) { active = false; messages.clear(); return; }
+    if (active && settings == config) return;
     if (!modules::settings::normalize(settings, module_settings::notifications::schema())) return;
     active = true; config = settings;
 }

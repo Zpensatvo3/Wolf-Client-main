@@ -6,6 +6,8 @@
 
 namespace configs
 {
+	enum class visibility { private_only, listed, unlisted };
+
 	struct public_config
 	{
 		int id = 0;
@@ -36,7 +38,8 @@ namespace configs
 	snapshot get_snapshot();
 	void refresh();
 	void publish(int update_id, const std::string& name, const std::string& description,
-		const std::string& author_name, const std::string& payload, int module_count);
+		const std::string& author_name, const std::string& payload, int module_count,
+		visibility access = visibility::private_only);
 	void load(int id);
 	void remove(int id);
 

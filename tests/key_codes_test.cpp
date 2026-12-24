@@ -7,6 +7,12 @@
 int main()
 {
     using namespace platform::keys;
+    for (int code = -2; code <= num_enter + 2; ++code) {
+        const key* expected = nullptr;
+        for (const auto& item : keyboard) if (item.code == code) expected = &item;
+        assert(find(code) == expected);
+        assert(scan_for(code) == (expected ? expected->scan : 0));
+    }
     std::set<int> seen;
     for (const auto& key : keyboard) {
         assert(seen.insert(key.code).second && valid(key.code));
@@ -18,6 +24,12 @@ int main()
         }
     }
     assert(seen.size() == 104);
+    int number=0;
+    for (int vk : {1,2,4,5,6}) {
+        assert(assignable(vk));
+        assert(label(vk) == "Mouse " + std::to_string(++number));
+    }
+    assert(label(0x2c) == "Print Screen");
     for (int f = 0x70; f <= 0x7b; ++f) assert(find(f));
     for (int n = 0; n <= 9; ++n) {
         assert(find('0' + n) && find(0x60 + n));

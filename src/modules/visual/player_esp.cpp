@@ -12,14 +12,12 @@
 #include "visual_effects_logic.hpp"
 #include "../../platform/jni/jni_context.hpp"
 #include <Windows.h>
-#include <GL/gl.h>
 #include <imgui/imgui.h>
 #include <algorithm>
 #include <cmath>
 #include <vector>
 #include <string>
 #include <mutex>
-#include <atomic>
 #include <unordered_map>
 
 extern JavaVM* jvm;
@@ -197,21 +195,7 @@ static bool read_render_players(const services::game::client_context& context, s
 			[](const PlayerBox& a, const PlayerBox& b) { return a.distance < b.distance; });
 		output.resize(max_rendered_players);
 	}
-	if (!clear_render_exception())
-	{
-		std::vector<services::game::render_frame_cache::cached_player> shared;
-		shared.reserve(output.size());
-		for (const auto& b : output)
-		{
-			shared.push_back({
-				b.entityId, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ,
-				b.distance, b.health, b.maxHealth, false, b.isFriend, b.name
-			});
-		}
-		services::game::render_frame_cache::publish_players(generation, std::move(shared));
-		return true;
-	}
-	return false;
+	return !clear_render_exception();
 }
 
 // Shared state - protected by mutex
@@ -834,7 +818,7 @@ void modules::player_esp::render_overlay()
                     const float hx = settings_snapshot.health_position == 1
                         ? (bar_x + bar_w + 3.0f)
                         : (bar_x - hts.x - 3.0f);
-                    const float hy = std::clamp(empty_top - hts.y * 0.5f, bar_top - 2.0f, bar_bot - hts.y + 2.0f);
+                    const float hy = visual_effects_logic::health_label_y(bar_top, bar_bot, empty_top, hts.y);
                     dl->AddText(ImVec2(hx + 1.f, hy + 1.f), IM_COL32(0, 0, 0, 210), hp_str);
                     dl->AddText(ImVec2(hx, hy), IM_COL32(242, 245, 250, 255), hp_str);
                 }
@@ -894,79 +878,6 @@ void modules::player_esp::render_overlay()
         }
 	}
 
-}
-
-// ---------------------------------------------------------------------------
-// Local skin texture lookup used by the inspector preview.
-//
-// Minecraft already owns a GPU texture for the local player skin, so the
-// preview reuses it instead of decoding and uploading its own copy.
-// ---------------------------------------------------------------------------
-namespace
-{
-	std::atomic<std::uintptr_t> s_local_skin_texture{ 0 };
-	std::mutex s_local_skin_mutex{};
-
-	// Returns the cached GL id, or 0 while it has not been resolved yet.
-	std::uintptr_t resolve_local_skin_texture()
-	{
-		if (!ensure_render_jni_env()) return 0;
-		jni::frame frame{ 64 };
-
-		try
-		{
-			maps::MinecraftClient instance = maps::MinecraftClient{}.instance.get();
-			if (!instance) return 0;
-			maps::ClientPlayerEntity player = instance.player.get();
-			if (!player) return 0;
-
-			maps::SkinTextures skin = player.getSkinTextures.call();
-			if (!skin || clear_render_exception()) return 0;
-			maps::Identifier identifier = skin.texture.call();
-			if (!identifier || clear_render_exception()) return 0;
-
-			maps::TextureManager manager = instance.getTextureManager.call();
-			if (!manager || clear_render_exception()) return 0;
-			maps::Texture texture = manager.getTexture.call(identifier);
-			if (!texture || clear_render_exception()) return 0;
-
-			const jint gl_id = texture.getGlId.call();
-			if (clear_render_exception() || gl_id <= 0) return 0;
-			// In Minecraft 1.21.11+, Blaze3D uses Sampler objects and leaves the GL_TEXTURE_2D
-			// object itself at default GL_LINEAR, which makes ImGui render blurry player heads.
-			static GLuint last_nearest_skin = 0;
-			if (static_cast<GLuint>(gl_id) != last_nearest_skin)
-			{
-				GLint previous_binding = 0;
-				glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_binding);
-				glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(gl_id));
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-				glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_binding));
-				last_nearest_skin = static_cast<GLuint>(gl_id);
-			}
-			return static_cast<std::uintptr_t>(gl_id);
-		}
-		catch (...)
-		{
-			clear_render_exception();
-			return 0;
-		}
-	}
-}
-
-std::uintptr_t modules::player_esp::local_skin_texture_id()
-{
-	const std::uintptr_t cached = s_local_skin_texture.load(std::memory_order_acquire);
-	return cached;
-}
-
-void modules::player_esp::refresh_local_skin_texture()
-{
-	std::lock_guard lock(s_local_skin_mutex);
-	const std::uintptr_t resolved = resolve_local_skin_texture();
-	if (resolved)
-		s_local_skin_texture.store(resolved, std::memory_order_release);
 }
 
 void modules::player_esp::render_options()

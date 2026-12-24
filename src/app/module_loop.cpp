@@ -36,16 +36,13 @@ void app::module_loop::tick(::cache& game)
     for (modules::module* entry : modules::get_modules())
     {
         if (gui::should_unload) break;
-        const int binding = entry->supports_keybind() ? entry->get_keybind() : 0;
-        bool pressed = binding > 0 && binding <= 255 && binding != gui::menu_key &&
-            (GetAsyncKeyState(binding) & 0x8000) != 0;
-        if (binding == VK_SPACE)
-            pressed = binding != gui::menu_key && services::input::physical_key_down(VK_SPACE);
-        else if (const auto scan = platform::keys::scan_for(binding))
-            pressed = services::input::physical_scan_down(scan);
-        pressed = pressed && platform::keys::binding_allowed(binding) && binding != gui::menu_key;
-        if (keys_[entry].sample(binding, pressed, allow_input))
-            entry->toggle_enabled();
+        if (entry->supports_keybind())
+            keys_[entry].update(entry->bindings(), allow_input, [](int binding) {
+                if (binding == gui::menu_key || !platform::keys::binding_allowed(binding)) return false;
+                if (binding == VK_SPACE) return services::input::physical_key_down(VK_SPACE);
+                if (const auto scan = platform::keys::scan_for(binding)) return services::input::physical_scan_down(scan);
+                return binding <= 255 && (GetAsyncKeyState(binding) & 0x8000) != 0;
+            }, entry->enabled);
         const bool before = entry->prev_enabled;
         entry->maintenance(game);
         modules::tick_module(*entry, game);

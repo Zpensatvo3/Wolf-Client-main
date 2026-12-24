@@ -36,7 +36,6 @@ struct account { std::string seed; int rev = 0; };
 std::mutex control;
 std::condition_variable wake;
 std::optional<job> queued;
-std::thread worker;
 bool stopping = true;
 view ui;
 std::string current_seed;
@@ -114,6 +113,9 @@ json::value parse(const std::string& str) {
     return std::move(*doc);
 }
 std::string active_names, active_keys, observed_keys;
+// Older servers validate only id/keybind pairs. Keep secondary bindings in
+// the session until the server advertises the extended profile format.
+bool extended_hotkeys = false;
 const std::string empty_keys=R"({"modules":[],"menu_key":45})";
 
 std::string body_for(const std::string& names,const std::string& profiles,const std::string& keys) {
@@ -134,7 +136,7 @@ void write_current(const std::string& names,const std::string& profiles,const st
 }
 void save_keys() {
     if (!active_revision) return;
-    auto keys=keybind_profile::capture();
+    auto keys=keybind_profile::capture(extended_hotkeys);
     if (keys==observed_keys) return;
     write_current(active_names,active_configs,keys);
     observed_keys=active_keys=keys;
@@ -143,8 +145,10 @@ void sync(account& a,action task) {
     const bool restore=task==action::restore || task==action::create;
     auto remote=http(a,L"GET",L"/v1/profile");
     std::string names="[]", profiles="[]", keys=empty_keys;
+    const auto result=parse(remote.data);
+    const auto* version=result.find("hotkey_version");
+    const bool supports_hotkeys=version && version->integer().value_or(0)>=1;
     if (remote.status==200) {
-        const auto result=parse(remote.data);
         int rev=field(result,"revision",json::kind::number).integer().value_or(0);
         if (rev<=0) throw failure("Invalid cloud revision");
         const auto& body=field(result,"body").text;
@@ -152,16 +156,17 @@ void sync(account& a,action task) {
         names=field(doc,"friends",json::kind::array).raw;
         profiles=field(doc,"configs",json::kind::array).raw;
         if(doc.find("keybinds")) keys=field(doc,"keybinds",json::kind::object).raw;
-        if (task==action::share && profiles!=active_configs)
+        if ((task==action::share || task==action::publish) && profiles!=active_configs)
             throw failure("Cloud changed - refresh and select the profile again");
         a.rev=rev;
     } else if (remote.status==404 && task==action::create) {
-        keys=keybind_profile::capture();
+        keys=keybind_profile::capture(supports_hotkeys);
         put(a,names,profiles,keys);
     } else throw failure("Cloud profile not found");
+    extended_hotkeys=supports_hotkeys;
     if (restore || active_keys!=keys) {
-        if(!keybind_profile::apply(keys)) throw failure("Invalid cloud keybinds");
-        observed_keys=keybind_profile::capture();
+        if(task!=action::create && !keybind_profile::apply(keys)) throw failure("Invalid cloud keybinds");
+        observed_keys=keybind_profile::capture(extended_hotkeys);
         active_keys=keys;
     }
     if (restore || names!=active_names) {
@@ -178,6 +183,23 @@ void sync(account& a,action task) {
     active_revision=a.rev;
 }
 std::string run(const job& j) {
+    if (j.task==action::browse) {
+        auto r=http(load_account(),L"GET",L"/v1/community/"+std::to_wstring(j.id));
+        if (r.status!=200) throw failure("Community unavailable");
+        const auto doc=parse(r.data);
+        std::vector<listing> entries;
+        for (const auto& item:field(doc,"entries",json::kind::array).items) {
+            const auto& code=field(item,"code").text;
+            if (!code_ok(code,32)) throw failure("Invalid community listing");
+            entries.push_back({code,field(item,"name").text,field(item,"description").text});
+        }
+        std::lock_guard lock(control);
+        ui.more=entries.size()>20;
+        if (ui.more) entries.resize(20);
+        ui.community=std::move(entries);
+        ui.page=j.id;
+        return {};
+    }
     if (j.task==action::import_code) {
         if (!code_ok(j.code,32)) throw failure("Expected 32 character share code");
         auto r=http({},L"GET",L"/v1/shared/"+std::wstring(j.code.begin(),j.code.end()));
@@ -198,6 +220,7 @@ std::string run(const job& j) {
         std::lock_guard lock(control);
         SecureZeroMemory(current_seed.data(),current_seed.size());
         current_seed.clear();
+        ui.community.clear(); ui.more=false; ui.page=0;
         ui.signed_in=ui.needs_backup=false;
         ++ui.generation;
         return "Signed out";
@@ -216,10 +239,15 @@ std::string run(const job& j) {
         current_seed=std::move(session.seed);
         ui.signed_in=true;
         ui.needs_backup=j.task==action::create;
-        return "Cloud synced";
+        return {};
     }
     auto a=load_account();
     if (j.task!=action::revoke) sync(a,j.task);
+    if (j.task==action::publish) {
+        auto r=http(a,L"POST",L"/v1/community/"+std::to_wstring(j.id));
+        if (r.status!=200) throw failure("Could not publish - refresh your profiles");
+        return "Published to Community";
+    }
     if (j.task==action::share || j.task==action::revoke) {
         const bool share=j.task==action::share;
         auto r=http(a,share?L"POST":L"DELETE",L"/v1/share/"+std::to_wstring(j.id));
@@ -228,7 +256,7 @@ std::string run(const job& j) {
         ui.share_code=share?field(parse(r.data),"code").text:"";
         return share?"Shared - copy code below":"Share revoked";
     }
-    return "Cloud synced";
+    return {};
 }
 
 void loop() {
@@ -242,7 +270,7 @@ void loop() {
         }
         const auto now=std::chrono::steady_clock::now();
         const bool poll=!pending && !queued && now<refresh;
-        if(poll && (!active_revision || now<retry || keybind_profile::capture()==observed_keys)) {
+        if(poll && (!active_revision || now<retry || keybind_profile::capture(extended_hotkeys)==observed_keys)) {
             wake.wait_for(lock,500ms,[]{return stopping || queued.has_value() || pending;});
             continue;
         }
@@ -277,6 +305,10 @@ void loop() {
 }
 }
 
+std::string share_saved(int id, bool listed) {
+    return run({listed ? action::publish : action::share, {}, id});
+}
+
 bool enqueue(std::function<void()> operation) {
     std::lock_guard lock(control);
     if (!ui.signed_in || stopping || ui.busy || queued || pending) return false;
@@ -296,17 +328,17 @@ void commit(const std::string& profiles) {
     std::lock_guard lock(control);
     ui.share_code.clear();
 }
-void start() {
+void start(std::thread& worker) {
     std::lock_guard lock(control);
-    if (worker.joinable()) return;
+    if (!stopping || worker.joinable()) return;
     active_names.clear(); active_keys.clear(); observed_keys.clear();
     active_configs.clear();
     active_revision=0;
     ui={};
-    stopping=false;
     worker=std::thread(loop);
+    stopping=false;
 }
-void stop() {
+void stop(std::thread& worker) {
     {
         std::lock_guard lock(control);
         stopping=true;

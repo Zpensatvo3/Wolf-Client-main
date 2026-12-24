@@ -233,6 +233,7 @@ class class_1657 extends HybridLivingEntity {
     class_1723 field_7498 = new class_1723();
 }
 class class_1297 {
+    int field_6012;
     boolean glowing, glowingFlag, failGlow, sprintingFlag;
     public boolean method_36361() { return glowing; }
     protected boolean method_5795(int index) { return (index == 6 && glowingFlag) || (index == 3 && sprintingFlag); }

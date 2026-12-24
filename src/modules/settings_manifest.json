@@ -121,76 +121,6 @@
       "panel": "src/modules/visual/chams.cpp"
     },
     {
-      "id": "china_hat",
-      "owner": "src/modules/visual/china_hat.hpp",
-      "model": "src/modules/visual/settings/china_hat_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/china_hat.cpp"
-    },
-    {
-      "id": "wings",
-      "owner": "src/modules/visual/wings.hpp",
-      "model": "src/modules/visual/settings/wings_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/wings.cpp"
-    },
-    {
-      "id": "cape",
-      "owner": "src/modules/visual/cape.hpp",
-      "model": "src/modules/visual/settings/cape_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/cape.cpp"
-    },
-    {
-      "id": "sky",
-      "owner": "src/modules/visual/sky.hpp",
-      "model": "src/modules/visual/settings/sky_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/sky.cpp"
-    },
-    {
-      "id": "ambience",
-      "owner": "src/modules/visual/ambience.hpp",
-      "model": "src/modules/visual/settings/ambience_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/ambience.cpp"
-    },
-    {
-      "id": "trails",
-      "owner": "src/modules/visual/trails.hpp",
-      "model": "src/modules/visual/settings/trails_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/trails.cpp"
-    },
-    {
-      "id": "hit_particles",
-      "owner": "src/modules/visual/hit_particles.hpp",
-      "model": "src/modules/visual/settings/hit_particles_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/hit_particles.cpp"
-    },
-    {
-      "id": "jump_circles",
-      "owner": "src/modules/visual/jump_circles.hpp",
-      "model": "src/modules/visual/settings/jump_circles_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/jump_circles.cpp"
-    },
-    {
-      "id": "block_highlight",
-      "owner": "src/modules/visual/block_highlight.hpp",
-      "model": "src/modules/visual/settings/block_highlight_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/block_highlight.cpp"
-    },
-    {
-      "id": "view_model",
-      "owner": "src/modules/visual/view_model.hpp",
-      "model": "src/modules/visual/settings/view_model_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/view_model.cpp"
-    },
-    {
       "id": "player_esp",
       "owner": "src/modules/visual/player_esp.hpp",
       "model": "src/modules/visual/settings/player_esp_settings.hpp",
@@ -233,32 +163,11 @@
       "panel": "src/modules/visual/radar.cpp"
     },
     {
-      "id": "spotify_hud",
-      "owner": "src/modules/visual/spotify_hud.hpp",
-      "model": "src/modules/visual/settings/spotify_hud_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/spotify_hud.cpp"
-    },
-    {
-      "id": "potion_hud",
-      "owner": "src/modules/visual/potion_hud.hpp",
-      "model": "src/modules/visual/settings/potion_hud_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/potion_hud.cpp"
-    },
-    {
       "id": "full_bright",
       "owner": "src/modules/visual/full_bright.hpp",
       "model": "src/modules/visual/settings/full_bright_settings.hpp",
       "ownership": "snapshot_store",
       "panel": "src/modules/visual/full_bright.cpp"
-    },
-    {
-      "id": "glint",
-      "owner": "src/modules/visual/glint.hpp",
-      "model": "src/modules/visual/settings/glint_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/glint.cpp"
     },
     {
       "id": "optimizer",
@@ -359,13 +268,6 @@
       "panel": "src/modules/misc/macro.cpp"
     },
     {
-      "id": "inventory_profile",
-      "owner": "src/modules/misc/inventory_profile.hpp",
-      "model": "src/modules/misc/settings/inventory_profile_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/misc/inventory_profile.cpp"
-    },
-    {
       "id": "hotbar_optimizer",
       "owner": "src/modules/misc/hotbar_optimizer.hpp",
       "model": "src/modules/misc/settings/hotbar_optimizer_settings.hpp",
@@ -441,13 +343,6 @@
       "model": "src/modules/misc/settings/mouse_tweaks_settings.hpp",
       "ownership": "snapshot_store",
       "panel": "src/modules/misc/mouse_tweaks.cpp"
-    },
-    {
-      "id": "target_hud",
-      "owner": "src/modules/visual/target_hud.hpp",
-      "model": "src/modules/visual/settings/target_hud_settings.hpp",
-      "ownership": "snapshot_store",
-      "panel": "src/modules/visual/target_hud.cpp"
     },
     {
       "id": "vape_aim_assist",

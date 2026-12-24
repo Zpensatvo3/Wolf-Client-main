@@ -2,6 +2,7 @@
 #include "../src/gui/gui.hpp"
 #include "../src/ui/themes_page.hpp"
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 
@@ -27,7 +28,7 @@ int main()
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
-    io.DisplaySize = {1000, 700};
+    io.DisplaySize = {1200, 760};
     io.DeltaTime = 1.f / 60.f;
     unsigned char* pixels = nullptr;
     int width = 0, height = 0;
@@ -35,47 +36,42 @@ int main()
     io.Fonts->SetTexID(reinterpret_cast<ImTextureID>(std::uintptr_t(1)));
 
     const float rounding = ImGui::GetStyle().FrameRounding;
-    auto render_pass = [&](float panel_w)
-    {
+    preferences.reduce_motion=true;
+    bool open=true;
+    auto frame=[&](){
         ImGui::NewFrame();
-        ImGui::SetNextWindowPos({20, 20});
-        ImGui::SetNextWindowSize({panel_w, 560});
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
-        ImGui::Begin("Themes", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDecoration);
-        gui::themes_page::render();
+        ImGui::SetNextWindowPos({0,0});
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("Console",nullptr,ImGuiWindowFlags_NoDecoration);
+        gui::themes_page::render({20,20},open);
+        open=false;
         ImGui::End();
-        ImGui::PopStyleVar();
         ImGui::Render();
+        assert(ImGui::GetDrawData()->TotalVtxCount>0);
+        assert(ImGui::GetStyle().FrameRounding==rounding);
     };
-
-    for (float w : {740.f, 340.f, 740.f})
-    {
-        render_pass(w);
-        render_pass(w);
-        assert(ImGui::GetDrawData()->TotalVtxCount > 0);
-        assert(ImGui::GetStyle().FrameRounding == rounding);
+    auto click=[&](float x,float y){
+        io.AddMousePosEvent(x,y);frame();
+        io.AddMouseButtonEvent(0,true);frame();
+        io.AddMouseButtonEvent(0,false);frame();frame();
+    };
+    namespace themes=gui::themes_page;
+    frame();frame();
+    for(int i=0;i<themes::count;++i){
+        auto before=themes::colors;
+        click(248,120+37*i);
+        click(415,140);
+        assert(themes::colors[i]!=before[i]);
+        for(int j=0;j<themes::count;++j) if(i!=j) assert(themes::colors[j]==before[j]);
+        click(100,55);
     }
-
-    // Click the second palette tile (Crimson) and verify active_theme updates.
-    assert(gui::active_theme == 0 && dirty_count == 0);
-    io.AddMousePosEvent(20.f + 16.f + 220.f, 20.f + 62.f + 30.f);
-    render_pass(740.f);
-    io.AddMouseButtonEvent(0, true);
-    render_pass(740.f);
-    io.AddMouseButtonEvent(0, false);
-    render_pass(740.f);
-    assert(gui::active_theme == 1 && dirty_count == 1);
-
-    // Click Reduce motion toggle in header and verify preference updates.
-    assert(!preferences.reduce_motion);
-    io.AddMousePosEvent(20.f + 740.f - 48.f, 20.f + 27.f);
-    render_pass(740.f);
-    io.AddMouseButtonEvent(0, true);
-    render_pass(740.f);
-    io.AddMouseButtonEvent(0, false);
-    render_pass(740.f);
-    assert(preferences.reduce_motion && dirty_count == 2);
-
+    assert(dirty_count>=themes::count);
+    click(147,342);
+    assert(themes::colors==themes::defaults);
+    io.DisplaySize={340,310};
+    frame();frame();
+    click(245,106);
+    frame();
     ImGui::DestroyContext();
-    std::cout << "PASS Obsidian Appearance page: accent palettes, reduce motion, responsive layout and style stack\n";
+    std::cout<<"PASS: theme popup, five independent colors, defaults and small viewport\n";
 }

@@ -32,11 +32,11 @@ bool modules::module::validate_config_settings(const std::string& object) const
     return validate_config_fields(const_cast<module&>(*this), object);
 }
 
-int modules::module::get_keybind() const { return keybind.load(std::memory_order_acquire); }
+int modules::module::get_keybind() const { return bindings()[0].code; }
 void modules::module::set_keybind(int value) {
-    value = platform::keys::binding_allowed(value) ? value : 0;
-    if (keybind.exchange(value, std::memory_order_acq_rel) != value)
-        keybind_revision.fetch_add(1, std::memory_order_release);
+    hotkeys keys{};
+    keys[0].code = platform::keys::binding_allowed(value) ? value : 0;
+    set_bindings(keys);
 }
 const char* modules::module::get_id() const { return id_storage.c_str(); }
 const char* modules::module::get_name() const { return name; }
@@ -71,7 +71,7 @@ std::string modules::module::make_stable_id(const char* value)
 void modules::module::key_bind_selector(float width)
 {
     const bool editable = supports_keybind();
-    utils::null_string display = !editable ? "Insert" : (scanning ? "LISTENING" : keycode_to_string(keybind));
+    utils::null_string display = !editable ? "Insert" : (scanning ? "..." : keycode_to_string(get_keybind()));
     const bool unbound = editable && !scanning && !get_keybind();
     const ImVec2 button_size(std::max(1.f, width), unbound ? 21.f : 28.f);
     const ImVec2 button_min = ImGui::GetCursorScreenPos();

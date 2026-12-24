@@ -7,6 +7,7 @@ namespace module_settings
     {
         int mode = 0; // Argon-style Blatant / Random selection.
         int delay = 0;
+        int jitter = 3;
         bool hotbar = true;
         int totem_slot = 1;
         bool auto_switch = false;
@@ -22,6 +23,7 @@ namespace module_settings
             static const setting fields[]{
                 setting::choice("mode", {"Mode"}, &model::mode, modes),
                 setting::integer("delay", {"Delay"}, &model::delay, 0, 20, "%d ticks"),
+                setting::integer("jitter", {"Delay Jitter"}, &model::jitter, 0, 8, "%d ticks"),
                 setting::toggle("hotbar", {"Hotbar"}, &model::hotbar),
                 setting::integer("totem_slot", {"Totem Slot"}, &model::totem_slot, 1, 9, "Slot %d").when([](const model& c) { return c.hotbar || c.auto_switch; }),
                 setting::toggle("auto_switch", {"Auto Switch"}, &model::auto_switch),

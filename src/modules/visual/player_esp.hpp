@@ -23,11 +23,6 @@ class player_esp : public module
 			return m == 0 ? "2D" : (m == 1 ? "Corner" : (m == 2 ? "3D" : nullptr));
 		}
 
-		using preview_settings = module_settings::player_esp;
-		preview_settings get_preview_settings() const { return settings_.read(); }
-
-		static std::uintptr_t local_skin_texture_id();
-		static void refresh_local_skin_texture();
 		void visit_config(config_visitor& v) override
 		{ settings_.visit(v, module_settings::player_esp::schema()); }
 

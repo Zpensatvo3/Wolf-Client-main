@@ -22,8 +22,8 @@ namespace gui::workspace_style
     inline constexpr ImU32 hairline_soft   = IM_COL32(255, 255, 255, 10);
 
     inline constexpr ImU32 text_primary    = IM_COL32(244, 244, 248, 255);
-    inline constexpr ImU32 text_secondary  = IM_COL32(170, 171, 184, 255);
-    inline constexpr ImU32 text_muted      = IM_COL32(112, 114, 128, 255);
+    inline constexpr ImU32 text_secondary  = IM_COL32(188, 190, 204, 255);
+    inline constexpr ImU32 text_muted      = IM_COL32(153, 156, 174, 255);
     inline constexpr ImU32 danger_col      = IM_COL32(238, 96, 114, 255);
 
     inline ImU32 with_alpha(ImU32 color, float multiplier)
@@ -45,6 +45,37 @@ namespace gui::workspace_style
             mix((a >> IM_COL32_B_SHIFT) & 0xFFu, (b >> IM_COL32_B_SHIFT) & 0xFFu),
             mix((a >> IM_COL32_A_SHIFT) & 0xFFu, (b >> IM_COL32_A_SHIFT) & 0xFFu));
     }
+
+    // Keep both edges relative to the tab strip so page motion never drags the
+    // highlight behind its labels. A new selection starts at the current edges.
+    struct tab_highlight
+    {
+        ImVec2 edges{}, from{}, target{};
+        float elapsed = 0.f;
+        int frame = -2;
+
+        void draw(ImVec2 origin, float left, float right, bool instant)
+        {
+            const int now = ImGui::GetFrameCount();
+            constexpr float duration = .20f;
+            if (instant || frame != now - 1) {
+                edges = from = target = {left, right};
+                elapsed = duration;
+            } else if (target.x != left || target.y != right) {
+                from = edges;
+                target = {left, right};
+                elapsed = 0.f;
+            }
+            frame = now;
+            elapsed = std::min(duration, elapsed + ImGui::GetIO().DeltaTime);
+            const float t = elapsed / duration;
+            const float ease = 1.f - (1.f-t)*(1.f-t)*(1.f-t)*(1.f+3.f*t);
+            edges.x = std::lerp(from.x, target.x, ease);
+            edges.y = std::lerp(from.y, target.y, ease);
+            ImGui::GetWindowDrawList()->AddRectFilled({origin.x+edges.x,origin.y},
+                {origin.x+edges.y,origin.y+28},IM_COL32(255,255,255,22),7);
+        }
+    };
 
     inline bool tab(const char* name, ImFont* font, float width, bool active, ImU32 accent)
     {

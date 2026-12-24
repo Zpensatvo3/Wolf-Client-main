@@ -24,6 +24,82 @@ public final class XrayTransformer {
         return false;
     }
 
+    // Decide once per terrain model, before the renderer starts emitting individual faces.
+    // Use the chunk worker's own world view, including the border of adjacent sections.
+    private static boolean filterTerrainModel(ClassNode node, MethodNode method, boolean sodium) {
+        if (alreadyHooked(method) || (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT)) != 0)
+            return false;
+        String state = "Lnet/minecraft/class_2680;";
+        String pos = "Lnet/minecraft/class_2338;";
+        String level = "Lnet/minecraft/class_1920;";
+        MethodInsnNode prepare = null;
+        if (sodium) {
+            if (!method.name.equals("renderModel") ||
+                !method.desc.equals("(Lnet/minecraft/class_1087;" + state + pos + pos + ")V")) return false;
+            boolean hasLevel = false;
+            for (AbstractInsnNode insn : method.instructions) {
+                if (insn instanceof FieldInsnNode f && f.getOpcode() == Opcodes.GETFIELD &&
+                    f.name.equals("level") && f.desc.equals(level)) hasLevel = true;
+                if (insn instanceof MethodInsnNode call && call.name.equals("prepareCulling") &&
+                    call.desc.equals("(Z)V") && call.getOpcode() == Opcodes.INVOKEVIRTUAL) prepare = call;
+            }
+            if (!hasLevel || prepare == null) return false;
+        } else if (!method.name.equals("method_3355") || !method.desc.equals("(" + state + pos + level +
+            "Lnet/minecraft/class_4587;Lnet/minecraft/class_4588;ZLjava/util/List;)V")) return false;
+
+        InsnList code = new InsnList();
+        LabelNode original = new LabelNode(), hidden = new LabelNode();
+        LabelNode visible = sodium ? original : new LabelNode();
+        code.add(new FieldInsnNode(Opcodes.GETSTATIC, BRIDGE, "exposedOnly", "Z"));
+        code.add(new JumpInsnNode(Opcodes.IFEQ, original));
+        code.add(new VarInsnNode(Opcodes.ALOAD, sodium ? 2 : 1));
+        String base = "net/minecraft/class_4970$class_4971";
+        String block = "()Lnet/minecraft/class_2248;";
+        code.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, base, "method_26204", block, false));
+        code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, BRIDGE, "isBlockVisible", "(Ljava/lang/Object;)Z", false));
+        code.add(new JumpInsnNode(Opcodes.IFEQ, hidden));
+        String dir = "Lnet/minecraft/class_2350;";
+        for (String side : new String[]{"field_11033", "field_11036", "field_11043",
+                                       "field_11035", "field_11039", "field_11034"}) {
+            code.add(new VarInsnNode(Opcodes.ALOAD, sodium ? 0 : 3));
+            if (sodium) code.add(new FieldInsnNode(Opcodes.GETFIELD, node.name, "level", level));
+            code.add(new VarInsnNode(Opcodes.ALOAD, sodium ? 3 : 2));
+            code.add(new FieldInsnNode(Opcodes.GETSTATIC, "net/minecraft/class_2350", side, dir));
+            code.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "net/minecraft/class_2338",
+                "method_10093", "(" + dir + ")" + pos, false));
+            code.add(new MethodInsnNode(Opcodes.INVOKEINTERFACE, "net/minecraft/class_1922",
+                "method_8320", "(" + pos + ")" + state, true));
+            code.add(new InsnNode(Opcodes.DUP));
+            code.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, base, "method_26204", block, false));
+            code.add(new InsnNode(Opcodes.SWAP));
+            code.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, base, "method_26215", "()Z", false));
+            code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, BRIDGE, "isOpenNeighbor", "(Ljava/lang/Object;Z)Z", false));
+            code.add(new JumpInsnNode(Opcodes.IFNE, visible));
+        }
+        code.add(hidden);
+        code.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+        code.add(new InsnNode(Opcodes.RETURN));
+        if (sodium) {
+            // Keep the original flag when inactive. Mask it off for exposed models.
+            InsnList mask = new InsnList();
+            mask.add(new FieldInsnNode(Opcodes.GETSTATIC, BRIDGE, "exposedOnly", "Z"));
+            mask.add(new InsnNode(Opcodes.ICONST_1));
+            mask.add(new InsnNode(Opcodes.IXOR));
+            mask.add(new InsnNode(Opcodes.IAND));
+            method.instructions.insertBefore(prepare, mask);
+        } else {
+            code.add(visible);
+            code.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+            code.add(new InsnNode(Opcodes.ICONST_0));
+            code.add(new VarInsnNode(Opcodes.ISTORE, 6));
+        }
+        code.add(original);
+        code.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+        method.instructions.insert(code);
+        XrayBridge.recordHook(sodium ? "SodiumExposure" : "TerrainExposure");
+        return true;
+    }
+
     public static byte[] transform(byte[] original, int target) {
         boolean named = target >= 26100;
         String clientClass = named ? "net/minecraft/client/Minecraft" : "net/minecraft/class_310";
@@ -63,7 +139,10 @@ public final class XrayTransformer {
 
         boolean modified = false;
 
-        if (node.name.equals(clientClass)) {
+        boolean sodiumModel = node.name.equals("net/caffeinemc/mods/sodium/client/render/chunk/compile/pipeline/BlockRenderer");
+        if (!named && (sodiumModel || node.name.equals("net/minecraft/class_776"))) {
+            for (MethodNode method : node.methods) modified |= filterTerrainModel(node, method, sodiumModel);
+        } else if (node.name.equals(clientClass)) {
             String aoEnabledName = named ? "useAmbientOcclusion" : "method_1588";
             for (MethodNode method : node.methods) {
                 if ((method.access & Opcodes.ACC_STATIC) == 0) continue;

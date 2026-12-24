@@ -1,9 +1,11 @@
 # Minecraft 26.x SDK/JNI audit
 
+> **Historical audit:** This file preserves the pinned October 2026 findings, including Sky and other visual resources that have since been removed. Current target and bridge guidance is available in [supported versions](supported-versions.md) and [hybrid architecture](../architecture/hybrid-bridges.md).
+
 Status: **26.1/26.1.1/26.1.2 source integration and static SDK/JNI audits complete;
-exact DLL development targets enabled. Windows MSVC builds and in-game acceptance remain.**
+exact DLL development targets enabled. Windows MSVC builds and in-game acceptance remained at the time of this audit.**
 The original audit covered 57 registrations; its config IDs/gameplay decisions
-were preserved. The current catalog has 55 modules. These 26.1 targets retain
+were preserved. That audit-era catalog has since changed. At the time these 26.1 targets retained
 native gameplay except the later Java Hit Crystal controller; the first eight
 1.21.11 hybrid I/O groups are a separate scope. These three exact releases
 share a verified layout; do not treat `26.x` or later patches as one compatible ABI.
