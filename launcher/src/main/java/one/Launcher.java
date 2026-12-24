@@ -235,11 +235,10 @@ public final class Launcher extends Application {
                         notifyRelease((version.equals(r.version())?"Repair available":"Update available")+"  "+r.version());
                     }
                     if(same) complete();
-                    else if(auto && automatic.isSelected() && !version.equals("Not installed")) download();
                     else {
                         progress.setProgress(0);
                         status.setText(String.format(Locale.ROOT,"Verified release   ·   %.1f MB",r.size()/1e6));
-                        ready(version.equals("Not installed")?"Install client":"Update client","M8 1 V11 M3 6 L8 11 13 6 M1 13 V16 H15 V13",this::download);
+                        ready("Inject","M3 2 L14 8 L3 14 Z",this::inject);
                     }
                 });
             }catch(Exception ex){failed(ex);}
