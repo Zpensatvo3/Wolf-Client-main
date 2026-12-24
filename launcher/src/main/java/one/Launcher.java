@@ -253,11 +253,16 @@ public final class Launcher extends Application {
         ready("Inject","M3 2 L14 8 L3 14 Z",this::inject);
     }
     private void inject(){
+        var r=available;
+        if(r==null){status.setText("No release selected.");return;}
         busy(true);action.setText("Injecting…");action.setGraphic(null);
-        status.setText("Looking for Minecraft client…");progress.setProgress(-1);
-        var dll=updates.active(game);
+        status.setText("Downloading & verifying in memory…");progress.setProgress(-1);
         worker.execute(()->{
             try {
+                byte[] dll=updates.fetchBytes(r,count->{
+                    if(r.size()>0) Platform.runLater(()->progress.setProgress((double)count/r.size()));
+                });
+                Platform.runLater(()->{status.setText("Injecting into Minecraft…");progress.setProgress(-1);});
                 long pid=Injector.inject(dll);
                 Platform.runLater(()->{
                     progress.setProgress(1);

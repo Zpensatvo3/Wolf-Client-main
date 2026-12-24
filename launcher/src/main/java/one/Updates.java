@@ -135,6 +135,23 @@ final class Updates {
             Files.move(dir.resolve("installed.tmp"),dir.resolve("installed"),ATOMIC_MOVE,REPLACE_EXISTING);
         } finally { Files.deleteIfExists(tmp); }
     }
+    byte[] fetchBytes(Release r, LongConsumer progress) throws Exception {
+        MessageDigest digest=MessageDigest.getInstance("SHA-256");
+        ByteArrayOutputStream out=new ByteArrayOutputStream((int)Math.min(Integer.MAX_VALUE,Math.max(65536,r.size)));
+        try(var in=open(r.game+"/"+r.hash+".dll")) {
+            byte[] buffer=new byte[65536];
+            long total=0;
+            for(int n;(n=in.read(buffer))!=-1;) {
+                total+=n;
+                if(total>r.size) throw new SignatureException();
+                digest.update(buffer,0,n);
+                out.write(buffer,0,n);
+                progress.accept(total);
+            }
+            if(total!=r.size || !HexFormat.of().formatHex(digest.digest()).equals(r.hash)) throw new SignatureException();
+        }
+        return out.toByteArray();
+    }
     void download(Release r, Path tmp, String extension, LongConsumer progress) throws Exception {
         try(var in=open(r.game+"/"+r.hash+extension);var out=Files.newOutputStream(tmp)) {
             byte[] buffer=new byte[65536];
